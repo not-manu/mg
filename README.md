@@ -26,13 +26,13 @@ Then run `mg` in any repo. Update with `bun update -g @not-manu/mg` or by rerunn
 
 #### Look
 
-![files](docs/shots/status-b0f5418c.png)
+![files](docs/shots/status-5cbcc318.png)
 
-![commits](docs/shots/commits-1c374949.png)
+![commits](docs/shots/commits-936d25d8.png)
 
-![branches](docs/shots/branches-65386729.png)
+![branches](docs/shots/branches-98032a61.png)
 
-![clean](docs/shots/clean-5f01fbdf.gif)
+![clean](docs/shots/clean-3a5c59ec.gif)
 
 #### Why
 

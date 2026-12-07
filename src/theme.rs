@@ -6,6 +6,7 @@ const fn hex(v: u32) -> Color {
 }
 
 pub const BLACK: Color = hex(0x100F0F);
+pub const PANEL: Color = hex(0x161514);
 pub const TX: Color = hex(0xCECDC3);
 pub const TX2: Color = hex(0x878580);
 pub const TX3: Color = hex(0x575653);

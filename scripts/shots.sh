@@ -25,6 +25,8 @@ open_mg() {
     --window-width=150 \
     --window-height=40 \
     --custom-shader= \
+    --window-padding-x=0 \
+    --window-padding-y=0 \
     --quit-after-last-window-closed=true \
     --command="tmux -L mgshot -f /dev/null new-session -s s -c '$1' '$mg' \; set -g status off"
   i=0
@@ -77,9 +79,9 @@ animated() {
   rm -rf "$frames"
 }
 
-still status "$work/dirty/ratatui"
-still branches "$work/dirty/ratatui" 2
-still commits "$work/dirty/ratatui" 3 j j j j j j j j
+still status "$work/dirty/ratatui" g g
+still branches "$work/dirty/ratatui" 2 g g
+still commits "$work/dirty/ratatui" 3 g g j j j j j j j j
 animated clean "$work/clean/ratatui" 4.6
 
 for f in "$work"/raw/*.png "$work"/raw/*.gif; do

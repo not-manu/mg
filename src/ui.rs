@@ -14,6 +14,7 @@ use crate::tree::{Row, TreeView};
 
 pub fn draw(f: &mut Frame, app: &mut App) {
     let screen = f.area();
+    f.render_widget(Paragraph::new("").style(Style::new().bg(PANEL)), screen);
     let body = Rect { width: screen.width.saturating_sub(2), height: screen.height.saturating_sub(1), ..screen };
     let [main, _, status] =
         Layout::vertical([Constraint::Fill(1), Constraint::Length(1), Constraint::Length(1)]).areas(body);
@@ -420,7 +421,7 @@ fn draw_diff(f: &mut Frame, app: &App, area: Rect) {
                 let (sign, fg, bg, word_bg) = match l.kind {
                     LineKind::Add => ("+", GREEN, ADD_BG, ADD_WORD_BG),
                     LineKind::Del => ("-", RED, DEL_BG, DEL_WORD_BG),
-                    _ => (" ", TX, Color::Reset, Color::Reset),
+                    _ => (" ", TX, PANEL, PANEL),
                 };
                 let mut spans = vec![
                     Span::styled(format!("{} {} ", num(l.old), num(l.new)), Style::new().fg(TX2)),
