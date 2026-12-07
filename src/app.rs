@@ -4,6 +4,7 @@ use ratatui::style::Style;
 use crate::diff::{self, DiffLine, LineKind};
 use crate::git::{Change, Commit, Repo};
 use crate::highlight::{self, Lang};
+use crate::popup::{Action, Item, Outcome, Popup};
 use crate::tree::{Nav, TreeView};
 
 const MAX_DIFF_LINES: usize = 5000;
@@ -59,7 +60,7 @@ pub struct App {
     pub page: usize,
     pending_g: bool,
     pub error: Option<String>,
-    pub input: Option<String>,
+    pub popup: Option<Popup>,
     pub quit: bool,
 }
 
@@ -81,7 +82,7 @@ impl App {
             page: 20,
             pending_g: false,
             error: None,
-            input: None,
+            popup: None,
             quit: false,
         };
         app.refresh();
@@ -347,36 +348,6 @@ impl App {
         self.refresh();
     }
 
-    fn input_key(&mut self, key: KeyEvent) {
-        let Some(input) = self.input.as_mut() else { return };
-        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        match key.code {
-            KeyCode::Esc => self.input = None,
-            KeyCode::Char('c') if ctrl => self.input = None,
-            KeyCode::Char('u') if ctrl => input.clear(),
-            KeyCode::Char('w') if ctrl => {
-                let keep = input.trim_end().rfind(' ').map_or(0, |i| i + 1);
-                input.truncate(keep);
-            }
-            KeyCode::Backspace => {
-                input.pop();
-            }
-            KeyCode::Char(c) => input.push(c),
-            KeyCode::Enter => {
-                let message = self.input.take().unwrap_or_default();
-                if message.trim().is_empty() {
-                    return;
-                }
-                if let Err(e) = self.repo.commit(&message) {
-                    self.error = Some(e.to_string());
-                    self.input = Some(message);
-                }
-                self.refresh();
-            }
-            _ => {}
-        }
-    }
-
     fn start_commit(&mut self) {
         if self.view != View::Status {
             return;
@@ -385,7 +356,53 @@ impl App {
             self.error = Some("nothing staged".into());
             return;
         }
-        self.input = Some(String::new());
+        self.popup = Some(Popup::Input { title: "commit message".into(), text: String::new(), action: Action::Commit });
+    }
+
+    fn start_discard(&mut self) {
+        if self.view != View::Status {
+            return;
+        }
+        let files: Vec<Change> = self.status.files().into_iter().map(|i| self.status.changes[i].clone()).collect();
+        let Some(row) = self.status.selected() else { return };
+        let name = if row.path.is_empty() { "everything".to_string() } else { row.path.clone() };
+        let mut items = vec![Item {
+            key: 'x',
+            label: "discard all changes".into(),
+            action: Action::Discard { files: files.clone(), unstaged_only: false },
+        }];
+        if files.iter().any(|c| c.staged.is_some()) && files.iter().any(|c| c.unstaged.is_some()) {
+            items.push(Item {
+                key: 'u',
+                label: "discard unstaged changes".into(),
+                action: Action::Discard { files, unstaged_only: true },
+            });
+        }
+        self.popup = Some(Popup::Menu { title: format!("discard {name}"), items, sel: 0 });
+    }
+
+    fn popup_key(&mut self, key: KeyEvent) {
+        let Some(popup) = self.popup.as_mut() else { return };
+        match popup.key(key) {
+            Outcome::Stay => {}
+            Outcome::Close => self.popup = None,
+            Outcome::Run(action, text) => {
+                self.popup = None;
+                let result = match action {
+                    Action::Commit => self.repo.commit(&text),
+                    Action::Discard { ref files, unstaged_only } => {
+                        self.repo.discard(&files.iter().collect::<Vec<_>>(), unstaged_only)
+                    }
+                };
+                if let Err(e) = result {
+                    self.error = Some(e.to_string());
+                    if matches!(action, Action::Commit) {
+                        self.popup = Some(Popup::Input { title: "commit message".into(), text, action });
+                    }
+                }
+                self.refresh();
+            }
+        }
     }
 
     pub fn key(&mut self, key: KeyEvent) {
@@ -393,12 +410,13 @@ impl App {
         let half = (self.page / 2).max(1) as isize;
         let g = std::mem::take(&mut self.pending_g);
         self.error = None;
-        if self.input.is_some() {
-            return self.input_key(key);
+        if self.popup.is_some() {
+            return self.popup_key(key);
         }
         match key.code {
             KeyCode::Char('c') if ctrl => self.quit = true,
             KeyCode::Char('c') => self.start_commit(),
+            KeyCode::Char('d') if !ctrl => self.start_discard(),
             KeyCode::Char('d') if ctrl => self.move_by(half),
             KeyCode::Char('u') if ctrl => self.move_by(-half),
             KeyCode::Char('e') if ctrl => self.scroll_by(1),

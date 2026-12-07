@@ -175,17 +175,55 @@ impl Repo {
         Ok(())
     }
 
-    pub fn commit(&self, message: &str) -> Result<()> {
+    fn git(&self, args: &[&str]) -> Result<()> {
         let out = std::process::Command::new("git")
             .arg("-C")
             .arg(self.workdir())
-            .args(["commit", "--quiet", "-m", message])
+            .args(args)
             .stdin(std::process::Stdio::null())
             .output()?;
         if !out.status.success() {
             let err = String::from_utf8_lossy(&out.stderr);
-            let err = err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("git commit failed");
+            let err = err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("git failed");
             anyhow::bail!("{}", err.trim());
+        }
+        Ok(())
+    }
+
+    pub fn commit(&self, message: &str) -> Result<()> {
+        self.git(&["commit", "--quiet", "-m", message])
+    }
+
+    pub fn discard(&self, changes: &[&Change], unstaged_only: bool) -> Result<()> {
+        if unstaged_only {
+            let tracked: Vec<&str> = changes
+                .iter()
+                .filter(|c| c.unstaged.is_some_and(|k| k != Kind::Untracked))
+                .map(|c| c.path.as_str())
+                .collect();
+            if !tracked.is_empty() {
+                self.git(&[&["restore", "--worktree", "--"], &tracked[..]].concat())?;
+            }
+            for change in changes.iter().filter(|c| c.unstaged == Some(Kind::Untracked)) {
+                std::fs::remove_file(self.workdir().join(&change.path))?;
+            }
+            return Ok(());
+        }
+        let is_new = |c: &Change| c.unstaged == Some(Kind::Untracked) || c.staged == Some(Kind::Added);
+        let tracked: Vec<&str> = changes.iter().filter(|c| !is_new(c)).map(|c| c.path.as_str()).collect();
+        let staged_new: Vec<&str> =
+            changes.iter().filter(|c| c.staged == Some(Kind::Added)).map(|c| c.path.as_str()).collect();
+        if !tracked.is_empty() {
+            self.git(&[&["restore", "--source=HEAD", "--staged", "--worktree", "--"], &tracked[..]].concat())?;
+        }
+        if !staged_new.is_empty() {
+            self.git(&[&["rm", "--cached", "--quiet", "-f", "--"], &staged_new[..]].concat())?;
+        }
+        for change in changes.iter().filter(|c| is_new(c)) {
+            let path = self.workdir().join(&change.path);
+            if path.symlink_metadata().is_ok() {
+                std::fs::remove_file(&path)?;
+            }
         }
         Ok(())
     }

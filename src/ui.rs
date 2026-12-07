@@ -2,11 +2,12 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
+use ratatui::widgets::{Clear, Paragraph};
 
 use crate::app::{App, Focus, View, ago};
 use crate::diff::LineKind;
 use crate::git::{Change, Kind};
+use crate::popup::Popup;
 use crate::theme::{self, *};
 use crate::tree::{Row, TreeView};
 
@@ -32,6 +33,9 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     }
     draw_diff(f, app, diff);
     draw_hints(f, app, status);
+    if let Some(popup) = &app.popup {
+        draw_popup(f, popup, app.error.as_deref(), f.area());
+    }
 }
 
 fn draw_tabs(f: &mut Frame, view: View, area: Rect) {
@@ -242,25 +246,6 @@ fn code_spans<'a>(
         .collect()
 }
 
-fn draw_input(f: &mut Frame, app: &App, input: &str, area: Rect) {
-    let right: Vec<Span> = match &app.error {
-        Some(e) => vec![Span::styled(format!("{e} "), Style::new().fg(RED))],
-        None => hint_spans(&[("enter", "commit"), ("esc", "cancel")]),
-    };
-    let right_width = right.iter().map(|s| s.width()).sum::<usize>() as u16;
-    let [l, r] = Layout::horizontal([Constraint::Fill(1), Constraint::Length(right_width)]).areas(area);
-    let prefix = vec![Span::styled(" INS ", Style::new().fg(BG).bg(GREEN)), Span::raw("  ")];
-    let prefix_width = prefix.iter().map(|s| s.width()).sum::<usize>();
-    let room = (l.width as usize).saturating_sub(prefix_width + 1);
-    let skip = input.chars().count().saturating_sub(room);
-    let shown: String = input.chars().skip(skip).collect();
-    let cursor = l.x + (prefix_width + shown.chars().count()) as u16;
-    let line = Line::from([prefix, vec![Span::styled(shown, Style::new().fg(TX))]].concat());
-    f.render_widget(Paragraph::new(line).style(Style::new().bg(UI_FAINT)), l);
-    f.render_widget(Paragraph::new(Line::from(right)).style(Style::new().bg(UI_FAINT)), r);
-    f.set_cursor_position((cursor, area.y));
-}
-
 fn hint_spans(hints: &[(&str, &str)]) -> Vec<Span<'static>> {
     hints
         .iter()
@@ -270,13 +255,57 @@ fn hint_spans(hints: &[(&str, &str)]) -> Vec<Span<'static>> {
         .collect()
 }
 
-fn draw_hints(f: &mut Frame, app: &App, area: Rect) {
-    if let Some(input) = &app.input {
-        return draw_input(f, app, input, area);
+pub fn draw_popup(f: &mut Frame, popup: &Popup, error: Option<&str>, screen: Rect) {
+    let width = 64.min(screen.width.saturating_sub(4));
+    let inner = width.saturating_sub(4) as usize;
+    let (title, hints): (&str, &[(&str, &str)]) = match popup {
+        Popup::Menu { title, .. } => (title, &[("enter", "select"), ("esc", "cancel")]),
+        Popup::Input { title, .. } => (title, &[("enter", "confirm"), ("esc", "cancel")]),
+    };
+    let mut lines = vec![Line::styled(format!("  {title}"), Style::new().fg(TX2)), Line::raw("")];
+    let mut cursor = None;
+    match popup {
+        Popup::Menu { items, sel, .. } => {
+            for (i, item) in items.iter().enumerate() {
+                let line = Line::from(vec![
+                    Span::styled(format!("  {}  ", item.key), Style::new().fg(ORANGE)),
+                    Span::styled(item.label.clone(), Style::new().fg(TX)),
+                ]);
+                lines.push(if i == *sel { line.style(Style::new().bg(UI)) } else { line });
+            }
+        }
+        Popup::Input { text, .. } => {
+            let skip = text.chars().count().saturating_sub(inner);
+            let shown: String = text.chars().skip(skip).collect();
+            cursor = Some((2 + shown.chars().count() as u16, lines.len() as u16));
+            lines.push(Line::styled(format!("  {shown}"), Style::new().fg(TX)));
+        }
     }
+    lines.push(Line::raw(""));
+    lines.push(match error {
+        Some(e) => Line::styled(format!("  {e}"), Style::new().fg(RED)),
+        None => Line::from([vec![Span::raw(" ")], hint_spans(hints)].concat()),
+    });
+    let height = (lines.len() as u16 + 2).min(screen.height);
+    let area = Rect {
+        x: screen.x + screen.width.saturating_sub(width) / 2,
+        y: screen.y + screen.height.saturating_sub(height) / 3,
+        width,
+        height,
+    };
+    f.render_widget(Clear, area);
+    f.render_widget(Paragraph::new("").style(Style::new().bg(UI_FAINT)), area);
+    let body = Rect { y: area.y + 1, height: area.height.saturating_sub(1), ..area };
+    f.render_widget(Paragraph::new(lines).style(Style::new().bg(UI_FAINT)), body);
+    if let Some((x, y)) = cursor {
+        f.set_cursor_position((body.x + x, body.y + y));
+    }
+}
+
+fn draw_hints(f: &mut Frame, app: &App, area: Rect) {
     let right = format!("{}@{} ", app.name, app.branch);
     let hints: &[(&str, &str)] = match (app.view, app.log.open.is_some()) {
-        (View::Status, _) => &[("space", "stage"), ("a", "all"), ("c", "commit"), ("tab", "diff"), ("2", "log"), ("q", "quit")],
+        (View::Status, _) => &[("space", "stage"), ("a", "all"), ("c", "commit"), ("d", "discard"), ("tab", "diff"), ("2", "log"), ("q", "quit")],
         (View::Log, false) => &[("enter", "files"), ("tab", "diff"), ("1", "status"), ("q", "quit")],
         (View::Log, true) => &[("esc", "commits"), ("tab", "diff"), ("1", "status"), ("q", "quit")],
     };
