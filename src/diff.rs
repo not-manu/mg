@@ -9,6 +9,8 @@ pub enum LineKind {
     Title,
     Meta,
     Subject,
+    Branch,
+    LogRow,
     Message,
     File,
     Stat,

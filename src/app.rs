@@ -66,6 +66,8 @@ pub struct App {
     pub status: TreeView,
     pub branches: Vec<Branch>,
     pub branch_sel: usize,
+    pub branch_log: Vec<Commit>,
+    pub branch_graph: Graph,
     pub log: Log,
     pub focus: Focus,
     pub diff: Vec<DiffLine>,
@@ -96,6 +98,8 @@ impl App {
             status: TreeView::default(),
             branches: Vec::new(),
             branch_sel: 0,
+            branch_log: Vec::new(),
+            branch_graph: Graph::default(),
             log: Log::default(),
             focus: Focus::List,
             diff: Vec::new(),
@@ -237,15 +241,16 @@ impl App {
             }
             (View::Branches, _) => {
                 let Some(branch) = self.branches.get(self.branch_sel) else { return };
-                let header = format!("{}  {}", branch.name, ago(branch.time));
-                self.diff.push(DiffLine::plain(LineKind::Title, header));
+                self.diff.push(DiffLine::plain(LineKind::Branch, branch.name.clone()));
                 self.diff.push(DiffLine::plain(LineKind::Info, ""));
-                match self.repo.log(Some(branch.id), 0, 100) {
+                self.branch_graph.clear();
+                match self.repo.log(Some(&branch.name), 0, 200) {
                     Ok(commits) => {
-                        for c in commits {
-                            let line = format!("{}  {}  {}", c.short, c.subject, ago(c.time));
-                            self.diff.push(DiffLine::plain(LineKind::Message, line));
+                        for (i, c) in commits.iter().enumerate() {
+                            self.branch_graph.push(c.id, &c.parents);
+                            self.diff.push(DiffLine { file: i, ..DiffLine::plain(LineKind::LogRow, "") });
                         }
+                        self.branch_log = commits;
                     }
                     Err(e) => self.error = Some(e.to_string()),
                 }

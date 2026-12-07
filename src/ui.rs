@@ -6,7 +6,7 @@ use ratatui::widgets::{Clear, Paragraph};
 
 use crate::app::{App, Focus, View, ago};
 use crate::diff::LineKind;
-use crate::git::{Change, Kind, Sync};
+use crate::git::{Change, Commit, Kind, Sync};
 use crate::popup::Popup;
 use crate::theme::{self, *};
 use crate::tree::{Row, TreeView};
@@ -80,7 +80,7 @@ fn draw_branches(f: &mut Frame, app: &App, cursor: Color, area: Rect) {
         .map(|(i, b)| {
             let time = if app.pushing.as_deref() == Some(b.name.as_str()) { format!("{} pushing", spinner()) } else { ago(b.time) };
             let track = track_text(b.track);
-            let room = width.saturating_sub(4 + track.len() + time.len() + 3);
+            let room = width.saturating_sub(4 + track.chars().count() + time.chars().count() + 3);
             let name: String = b.name.chars().take(room).collect();
             let pad = room.saturating_sub(name.chars().count());
             let line = Line::from(vec![
@@ -204,38 +204,57 @@ fn draw_commits(f: &mut Frame, app: &App, cursor: Color, area: Rect) {
         .take(height)
         .enumerate()
         .map(|(i, c)| {
-            let time = ago(c.time);
-            let graph = app.log.graph.rows.get(top + i).map_or(&[][..], |r| r.as_slice());
-            let room = width.saturating_sub(2 + c.short.len() + 6 + graph.len() + 1 + time.len() + 3);
-            let subject: String = c.subject.chars().take(room).collect();
-            let pad = room.saturating_sub(subject.chars().count());
-            let hash = match c.sync {
-                Sync::Unpushed => RED,
-                Sync::Pushed => YELLOW,
-                Sync::Merged => GREEN,
-            };
-            let mut spans = vec![
-                Span::raw("  "),
-                Span::styled(c.short.as_str(), Style::new().fg(hash)),
-                Span::raw("  "),
-            ];
-            match app.avatars.cells(&c.email) {
-                Some(cells) => spans.extend(cells.map(|(s, fg)| Span::styled(s, Style::new().fg(fg)))),
-                None => spans.push(Span::styled(theme::initials(&c.author), Style::new().fg(theme::author_color(&c.author)))),
-            }
-            spans.push(Span::raw("  "));
-            spans.extend(graph.iter().map(|&(ch, lane)| Span::styled(ch.to_string(), Style::new().fg(theme::lane_color(lane)))));
-            spans.extend([
-                Span::raw(" "),
-                Span::styled(subject, Style::new().fg(TX)),
-                Span::raw(" ".repeat(pad + 1)),
-                Span::styled(time, Style::new().fg(TX2)),
-            ]);
-            let line = Line::from(spans);
+            let line = commit_line(app, c, app.log.graph.rows.get(top + i), width);
             if top + i == app.log.sel { line.style(Style::new().bg(cursor)) } else { line }
         })
         .collect();
     f.render_widget(Paragraph::new(lines), area);
+}
+
+fn sync_color(sync: Sync) -> Color {
+    match sync {
+        Sync::Unpushed => RED,
+        Sync::Pushed => YELLOW,
+        Sync::Merged => GREEN,
+    }
+}
+
+fn commit_line<'a>(app: &'a App, c: &'a Commit, graph: Option<&'a Vec<(char, usize)>>, width: usize) -> Line<'a> {
+    let time = ago(c.time);
+    let graph = graph.map_or(&[][..], |r| r.as_slice());
+    let room = width.saturating_sub(2 + c.short.len() + 6 + graph.len() + 1 + time.len() + 3);
+    let subject: String = c.subject.chars().take(room).collect();
+    let pad = room.saturating_sub(subject.chars().count());
+    let mut spans = vec![Span::raw("  "), Span::styled(c.short.as_str(), Style::new().fg(sync_color(c.sync))), Span::raw("  ")];
+    match app.avatars.cells(&c.email) {
+        Some(cells) => spans.extend(cells.map(|(s, fg)| Span::styled(s, Style::new().fg(fg)))),
+        None => spans.push(Span::styled(theme::initials(&c.author), Style::new().fg(theme::author_color(&c.author)))),
+    }
+    spans.push(Span::raw("  "));
+    spans.extend(graph.iter().map(|&(ch, lane)| Span::styled(ch.to_string(), Style::new().fg(theme::lane_color(lane)))));
+    spans.extend([
+        Span::raw(" "),
+        Span::styled(subject, Style::new().fg(TX)),
+        Span::raw(" ".repeat(pad + 1)),
+        Span::styled(time, Style::new().fg(TX2)),
+    ]);
+    Line::from(spans)
+}
+
+fn branch_header(app: &App) -> Line<'_> {
+    let Some(b) = app.branches.get(app.branch_sel) else { return Line::default() };
+    let mut spans = vec![Span::styled(format!("  {}", b.name), Style::new().fg(BLUE).add_modifier(Modifier::BOLD))];
+    if let Some((ahead, behind)) = b.track {
+        spans.push(Span::styled(
+            if ahead == 0 && behind == 0 { "  ✓".to_string() } else { format!(" {}", track_text(b.track)) },
+            Style::new().fg(if behind > 0 { YELLOW } else { GREEN }),
+        ));
+    }
+    if b.current {
+        spans.push(Span::styled("  checked out", Style::new().fg(TX2)));
+    }
+    spans.push(Span::styled(format!("  ·  {}{} commits  ·  {}", app.branch_log.len(), if app.branch_log.len() >= 200 { "+" } else { "" }, ago(b.time)), Style::new().fg(TX2)));
+    Line::from(spans)
 }
 
 fn draw_diff(f: &mut Frame, app: &App, area: Rect) {
@@ -265,19 +284,18 @@ fn draw_diff(f: &mut Frame, app: &App, area: Rect) {
             }
             LineKind::Meta => {
                 let (author, when) = l.text.split_once('\u{1f}').unwrap_or((&l.text, ""));
-                let (short, hash) = app.log.selected().map_or(("", TX2), |c| {
-                    (c.short.as_str(), match c.sync {
-                        Sync::Unpushed => RED,
-                        Sync::Pushed => YELLOW,
-                        Sync::Merged => GREEN,
-                    })
-                });
+                let (short, hash) = app.log.selected().map_or(("", TX2), |c| (c.short.as_str(), sync_color(c.sync)));
                 Line::from(vec![
                     Span::styled(format!("  {short}"), Style::new().fg(hash)),
                     Span::styled(format!("  {author}"), Style::new().fg(theme::author_color(author))),
                     Span::styled(format!("  {when}"), Style::new().fg(TX2)),
                 ])
             }
+            LineKind::Branch => branch_header(app),
+            LineKind::LogRow => match app.branch_log.get(l.file) {
+                Some(c) => commit_line(app, c, app.branch_graph.rows.get(l.file), area.width as usize),
+                None => Line::default(),
+            },
             LineKind::Subject => Line::styled(l.text.as_str(), Style::new().fg(TX).add_modifier(Modifier::BOLD)),
             LineKind::Stat => {
                 let (a, d) = (l.old.unwrap_or(0), l.new.unwrap_or(0));
@@ -442,14 +460,12 @@ fn keys(app: &App) -> &'static [(&'static str, &'static str)] {
 
 fn track_text(track: Option<(usize, usize)>) -> String {
     let Some((ahead, behind)) = track else { return String::new() };
-    let mut out = String::new();
-    if ahead > 0 {
-        out += &format!(" ^{ahead}");
+    match (ahead, behind) {
+        (0, 0) => String::new(),
+        (a, 0) => format!(" ↑{a}"),
+        (0, b) => format!(" ↓{b}"),
+        (a, b) => format!(" ↑{a}↓{b}"),
     }
-    if behind > 0 {
-        out += &format!(" v{behind}");
-    }
-    out
 }
 
 fn spinner() -> char {

@@ -55,7 +55,6 @@ impl Change {
 pub struct Branch {
     pub name: String,
     pub current: bool,
-    pub id: gix::ObjectId,
     pub time: i64,
     pub track: Option<(usize, usize)>,
 }
@@ -347,7 +346,7 @@ echo $? > \"$1/exit.tmp\" && mv \"$1/exit.tmp\" \"$1/exit\"
             let Ok(commit) = reference.peel_to_commit() else { continue };
             let time = commit.time().map_or(0, |t| t.seconds);
             let track = self.track(reference.name(), commit.id);
-            out.push(Branch { current: current.as_deref() == Some(name.as_str()), name, id: commit.id, time, track });
+            out.push(Branch { current: current.as_deref() == Some(name.as_str()), name, time, track });
         }
         out.sort_by(|a, b| b.current.cmp(&a.current).then(b.time.cmp(&a.time)));
         Ok(out)
@@ -357,17 +356,19 @@ echo $? > \"$1/exit.tmp\" && mv \"$1/exit.tmp\" \"$1/exit\"
         self.git(&["switch", "--quiet", branch])
     }
 
-    pub fn log(&self, start: Option<gix::ObjectId>, skip: usize, limit: usize) -> Result<Vec<Commit>> {
+    pub fn log(&self, branch: Option<&str>, skip: usize, limit: usize) -> Result<Vec<Commit>> {
         use gix::revision::walk::Sorting;
-        let head = match start {
-            Some(id) => id,
+        let (current, head) = match branch {
+            Some(name) => {
+                let reference = self.repo.find_reference(format!("refs/heads/{name}").as_str())?;
+                (Some(reference.name().to_owned()), reference.into_fully_peeled_id()?.detach())
+            }
             None => match self.repo.head_id() {
-                Ok(id) => id.detach(),
+                Ok(id) => (self.repo.head_name().ok().flatten(), id.detach()),
                 Err(_) => return Ok(Vec::new()),
             },
         };
         let walk = self.repo.rev_walk([head]).sorting(Sorting::ByCommitTime(Default::default())).all()?;
-        let current = self.repo.head_name().ok().flatten();
         let upstream = current.as_ref().and_then(|name| self.upstream_id(name.as_ref()));
         let mains: Vec<gix::ObjectId> = ["refs/remotes/origin/main", "refs/remotes/origin/master", "refs/heads/main", "refs/heads/master"]
             .into_iter()
