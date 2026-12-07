@@ -7,7 +7,7 @@
   [gitoxide](https://github.com/GitoxideLabs/gitoxide). Shell out to `git` only for
   rebases, hooks, and ssh pushes.
 - **Network never blocks.** Fetches run in the background.
-- **Lives in a tmux popup.** `q` hides it, the process stays warm, focus refreshes.
+- **Fast cold.** No daemon, no resident process, no cache warming. `q` quits.
 - **Plain.** ASCII, square borders, Flexoki, colored extensions instead of icons.
 - **Keyboard only.** No mouse, plugins, or config DSL.
 
@@ -24,6 +24,6 @@ Later: interactive rebase, worktrees, submodules, PR status.
 | ------------------- | ------- |
 | launch to frame     | < 16ms  |
 | keypress to redraw  | < 4ms   |
-| refresh on focus    | < 10ms  |
+| refresh             | < 10ms  |
 
 A regression is a bug.
