@@ -72,7 +72,16 @@ pub struct Commit {
     pub subject: String,
     pub message: String,
     pub author: String,
+    pub email: String,
     pub time: i64,
+    pub sync: Sync,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Sync {
+    Unpushed,
+    Pushed,
+    Merged,
 }
 
 pub struct Repo {
@@ -254,9 +263,30 @@ echo $? > \"$1/exit.tmp\" && mv \"$1/exit.tmp\" \"$1/exit\"
         Push::Failed(git_error(&read("log").unwrap_or_default()))
     }
 
-    fn track(&self, name: &gix::refs::FullNameRef, id: gix::ObjectId) -> Option<(usize, usize)> {
+    fn upstream_id(&self, name: &gix::refs::FullNameRef) -> Option<gix::ObjectId> {
         let upstream = self.repo.branch_remote_tracking_ref_name(name, gix::remote::Direction::Fetch)?.ok()?;
-        let upstream = self.repo.find_reference(upstream.as_ref()).ok()?.into_fully_peeled_id().ok()?.detach();
+        Some(self.repo.find_reference(upstream.as_ref()).ok()?.into_fully_peeled_id().ok()?.detach())
+    }
+
+    fn only_in(&self, tip: gix::ObjectId, hidden: &[gix::ObjectId]) -> std::collections::HashSet<gix::ObjectId> {
+        self.repo
+            .rev_walk([tip])
+            .with_hidden(hidden.iter().copied())
+            .all()
+            .map(|walk| walk.filter_map(Result::ok).map(|info| info.id).take(10_000).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn github(&self) -> Option<String> {
+        let remote = self.repo.find_remote("origin").ok()?;
+        let url = remote.url(gix::remote::Direction::Fetch)?.to_bstring().to_string();
+        let rest = url.split_once("://").map_or(url.as_str(), |(_, r)| r);
+        let (host, path) = rest.split_once('/').filter(|(h, _)| !h.contains(':')).or_else(|| rest.split_once(':'))?;
+        host.contains("github").then(|| path.trim_start_matches('/').trim_end_matches(".git").to_string())
+    }
+
+    fn track(&self, name: &gix::refs::FullNameRef, id: gix::ObjectId) -> Option<(usize, usize)> {
+        let upstream = self.upstream_id(name)?;
         let count = |from: gix::ObjectId, hide: gix::ObjectId| {
             self.repo.rev_walk([from]).with_hidden([hide]).all().map_or(0, |walk| walk.count())
         };
@@ -335,6 +365,15 @@ echo $? > \"$1/exit.tmp\" && mv \"$1/exit.tmp\" \"$1/exit\"
             },
         };
         let walk = self.repo.rev_walk([head]).sorting(Sorting::ByCommitTime(Default::default())).all()?;
+        let current = self.repo.head_name().ok().flatten();
+        let upstream = current.as_ref().and_then(|name| self.upstream_id(name.as_ref()));
+        let mains: Vec<gix::ObjectId> = ["refs/remotes/origin/main", "refs/remotes/origin/master", "refs/heads/main", "refs/heads/master"]
+            .into_iter()
+            .filter(|name| current.as_ref().is_none_or(|c| c.as_bstr() != *name))
+            .filter_map(|name| self.repo.find_reference(name).ok()?.into_fully_peeled_id().ok().map(|id| id.detach()))
+            .collect();
+        let unmerged = (!mains.is_empty()).then(|| self.only_in(head, &mains));
+        let unpushed = upstream.map(|u| self.only_in(head, &[u]));
         let mut out = Vec::new();
         for info in walk.skip(skip).take(limit) {
             let commit = info?.object()?;
@@ -345,7 +384,13 @@ echo $? > \"$1/exit.tmp\" && mv \"$1/exit.tmp\" \"$1/exit\"
                 short: commit.id.to_hex_with_len(7).to_string(),
                 subject: message.lines().next().unwrap_or_default().to_string(),
                 author: author.name.to_str_lossy().into_owned(),
+                email: author.email.to_str_lossy().into_owned(),
                 time: author.time()?.seconds,
+                sync: match (&unmerged, &unpushed) {
+                    (Some(unmerged), _) if !unmerged.contains(&commit.id) => Sync::Merged,
+                    (_, Some(unpushed)) if !unpushed.contains(&commit.id) => Sync::Pushed,
+                    _ => Sync::Unpushed,
+                },
                 message,
             });
         }

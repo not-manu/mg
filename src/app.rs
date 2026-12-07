@@ -1,6 +1,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::Style;
 
+use crate::avatar::Avatars;
 use crate::diff::{self, DiffLine, LineKind};
 use crate::git::{Branch, Change, Commit, Push, Repo};
 use crate::highlight::{self, Lang};
@@ -67,6 +68,8 @@ pub struct App {
     pub focus: Focus,
     pub diff: Vec<DiffLine>,
     pub highlight: highlight::Cache,
+    pub avatars: Avatars,
+    github: Option<String>,
     hl_files: Vec<[Option<u64>; 2]>,
     pub scroll: usize,
     pub page: usize,
@@ -84,6 +87,7 @@ impl App {
         let mut app = App {
             name: repo.name(),
             branch: repo.branch(),
+            github: repo.github(),
             repo,
             view: View::Status,
             status: TreeView::default(),
@@ -93,6 +97,7 @@ impl App {
             focus: Focus::List,
             diff: Vec::new(),
             highlight: highlight::Cache::new(),
+            avatars: Avatars::new(),
             hl_files: Vec::new(),
             scroll: 0,
             page: 20,
@@ -234,6 +239,7 @@ impl App {
             (View::Log, None) => {
                 let Some(commit) = self.log.selected() else { return };
                 let header = format!("{}  {}  {}", commit.short, commit.author, ago(commit.time));
+                self.avatars.request(&commit.email, commit.id.to_string(), self.github.clone());
                 let message: Vec<String> = commit.message.lines().map(String::from).collect();
                 self.diff.push(DiffLine::plain(LineKind::Info, header));
                 self.diff.push(DiffLine::plain(LineKind::Info, ""));

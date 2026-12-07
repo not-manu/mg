@@ -1,4 +1,5 @@
 mod app;
+mod avatar;
 mod diff;
 mod git;
 mod highlight;
@@ -33,7 +34,7 @@ fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> Result<()> {
             break;
         }
         let background = app.job.is_some() || app.pushing.is_some();
-        let busy = app.highlight.is_pending() || background;
+        let busy = app.highlight.is_pending() || app.avatars.is_pending() || background;
         if !busy || event::poll(Duration::from_millis(if background { 100 } else { 10 }))? {
             match event::read()? {
                 Event::Key(key) if key.kind != KeyEventKind::Release => app.key(key),
@@ -42,6 +43,7 @@ fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> Result<()> {
             }
         }
         app.highlight.drain();
+        app.avatars.drain();
         app.poll_job();
     }
     Ok(())

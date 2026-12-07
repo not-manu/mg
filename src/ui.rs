@@ -6,7 +6,8 @@ use ratatui::widgets::{Clear, Paragraph};
 
 use crate::app::{App, Focus, View, ago};
 use crate::diff::LineKind;
-use crate::git::{Change, Kind};
+use crate::avatar;
+use crate::git::{Change, Kind, Sync};
 use crate::popup::Popup;
 use crate::theme::{self, *};
 use crate::tree::{Row, TreeView};
@@ -201,12 +202,19 @@ fn draw_commits(f: &mut Frame, app: &App, cursor: Color, area: Rect) {
         .enumerate()
         .map(|(i, c)| {
             let time = ago(c.time);
-            let room = width.saturating_sub(2 + c.short.len() + 1 + time.len() + 2);
+            let room = width.saturating_sub(2 + c.short.len() + 4 + time.len() + 2);
             let subject: String = c.subject.chars().take(room).collect();
             let pad = room.saturating_sub(subject.chars().count());
+            let hash = match c.sync {
+                Sync::Unpushed => RED,
+                Sync::Pushed => YELLOW,
+                Sync::Merged => GREEN,
+            };
             let line = Line::from(vec![
                 Span::raw("  "),
-                Span::styled(c.short.as_str(), Style::new().fg(TX2)),
+                Span::styled(c.short.as_str(), Style::new().fg(hash)),
+                Span::raw(" "),
+                Span::styled(theme::initials(&c.author), Style::new().fg(theme::author_color(&c.author))),
                 Span::raw(" "),
                 Span::styled(subject, Style::new().fg(TX)),
                 Span::raw(" ".repeat(pad + 1)),
@@ -251,6 +259,35 @@ fn draw_diff(f: &mut Frame, app: &App, area: Rect) {
         })
         .collect();
     f.render_widget(Paragraph::new(lines), area);
+    if let (View::Log, None, 0, Some(commit)) = (app.view, &app.log.open, app.scroll, app.log.selected()) {
+        if let Some(pixels) = app.avatars.get(&commit.email) {
+            draw_avatar(f, pixels, area);
+        }
+    }
+}
+
+fn draw_avatar(f: &mut Frame, pixels: &[[u8; 3]], area: Rect) {
+    let size = avatar::SIZE as usize;
+    let (width, height) = (size as u16, (size / 2) as u16);
+    if area.width < width + 40 || area.height < height {
+        return;
+    }
+    let rgb = |p: [u8; 3]| Color::Rgb(p[0], p[1], p[2]);
+    let lines: Vec<Line> = (0..size / 2)
+        .map(|row| {
+            Line::from(
+                (0..size)
+                    .map(|x| {
+                        let (top, bottom) = (pixels[row * 2 * size + x], pixels[(row * 2 + 1) * size + x]);
+                        Span::styled("▀", Style::new().fg(rgb(top)).bg(rgb(bottom)))
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .collect();
+    let spot = Rect { x: area.x + area.width - width - 1, y: area.y, width, height };
+    f.render_widget(Clear, spot);
+    f.render_widget(Paragraph::new(lines), spot);
 }
 
 fn code_spans<'a>(

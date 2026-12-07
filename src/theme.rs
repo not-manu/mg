@@ -25,6 +25,25 @@ pub const DEL_BG: Color = hex(0x261312);
 pub const ADD_WORD_BG: Color = hex(0x252D09);
 pub const DEL_WORD_BG: Color = hex(0x3E1715);
 
+const AUTHORS: [u32; 10] =
+    [0x4385BE, 0x3AA99F, 0x8B7EC8, 0xCE5D97, 0xDA702C, 0x92BFDB, 0x87D3C3, 0xC4B9E0, 0xF4A4C2, 0xF9AE77];
+
+pub fn author_color(name: &str) -> Color {
+    let hash = name.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
+    hex(AUTHORS[(hash % AUTHORS.len() as u64) as usize])
+}
+
+pub fn initials(name: &str) -> String {
+    let mut words = name.split_whitespace();
+    let first = words.next().and_then(|w| w.chars().next());
+    let second = words.last().and_then(|w| w.chars().next());
+    match (first, second) {
+        (Some(a), Some(b)) => format!("{a}{b}"),
+        (Some(_), None) => name.chars().take(2).collect(),
+        _ => "  ".to_string(),
+    }
+}
+
 const COLORS: &[(&str, u32)] = &[
     ("rust", 0xBC5215),
     ("cloudflare", 0xFF5F08),
