@@ -305,7 +305,7 @@ fn hint_spans(hints: &[(&str, &str)]) -> Vec<Span<'static>> {
     hints
         .iter()
         .flat_map(|(key, action)| {
-            [Span::styled(format!(" {key} "), Style::new().fg(TX)), Span::styled(format!("{action} "), Style::new().fg(TX2))]
+            [Span::styled(format!(" {key} "), Style::new().fg(CYAN)), Span::styled(format!("{action} "), Style::new().fg(TX))]
         })
         .collect()
 }
