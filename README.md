@@ -2,6 +2,6 @@
 
 A git TUI in Rust that opens instantly.
 
-## Why
+#### Why
 
 LAZY GIT IS SLOW AS FUCK!!!!!!!!!!!!!!!!!!!!!!!!!!!!1111
