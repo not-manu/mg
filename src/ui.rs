@@ -46,7 +46,7 @@ fn draw_panel(f: &mut Frame, app: &App, view: View, area: Rect) {
     };
     let mut title = vec![
         Span::raw("  "),
-        Span::styled(format!("{n} "), Style::new().fg(if active { TX2 } else { TX3 })),
+        Span::styled(format!("{n} "), Style::new().fg(if active { ORANGE_DARK } else { TX3 })),
         Span::styled(name, Style::new().fg(if active { ORANGE } else { TX2 })),
     ];
     if len > 0 {
