@@ -587,6 +587,10 @@ impl App {
         self.stats_rx.is_some()
     }
 
+    pub fn clean(&self) -> bool {
+        self.view == View::Status && self.status.rows.is_empty()
+    }
+
     pub fn poll_job(&mut self) {
         match self.stats_rx.as_ref().map(|rx| rx.try_recv()) {
             Some(Ok(stats)) => {

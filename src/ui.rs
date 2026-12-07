@@ -361,7 +361,10 @@ fn draw_diff(f: &mut Frame, app: &App, area: Rect) {
     };
     f.render_widget(Paragraph::new(Line::styled(title, Style::new().fg(TX2))), Rect { height: 1, ..area });
     let area = Rect { y: area.y + 1, height: area.height.saturating_sub(1), ..area };
-    let num = |n: Option<u32>| n.map_or("    ".to_string(), |n| format!("{n:>4}"));
+    if app.clean() {
+        return draw_clean(f, area);
+    }
+    let num =|n: Option<u32>| n.map_or("    ".to_string(), |n| format!("{n:>4}"));
     let stats = StatWidths::of(&app.diff);
     let cols = BranchCols::of(app, area.width as usize);
     let lines: Vec<Line> = app.diff[app.scroll.min(app.diff.len())..]
@@ -564,10 +567,40 @@ fn track_text(track: Option<(usize, usize)>) -> String {
     }
 }
 
+fn draw_clean(f: &mut Frame, area: Rect) {
+    const CAT: [&str; 4] = [r"  /\_/\   ", r" ( -.- )  ", r" /  ^  \  ", r"(_/   \_)"];
+    const ZS: [(usize, &str); 3] = [(2, "         z"), (1, "           z"), (0, "             Z")];
+    let tick = (millis() / 450) as usize;
+    let mut lines = vec![Line::default(); 3];
+    for (i, &(row, z)) in ZS.iter().enumerate() {
+        if i < tick % 5 {
+            lines[row] = Line::styled(z, Style::new().fg(if i == 2 { CYAN } else { TX2 }));
+        }
+    }
+    let tail = if tick % 4 < 2 { "~ " } else { "_/" };
+    for (i, row) in CAT.iter().enumerate() {
+        let mut spans = vec![Span::styled(*row, Style::new().fg(TX))];
+        if i == CAT.len() - 1 {
+            spans.push(Span::styled(tail, Style::new().fg(TX)));
+        }
+        lines.push(Line::from(spans));
+    }
+    lines.push(Line::default());
+    lines.push(Line::styled(" all clean", Style::new().fg(TX2)));
+    let width = 16;
+    let height = lines.len() as u16;
+    let x = area.x + area.width.saturating_sub(width) / 2;
+    let y = area.y + area.height.saturating_sub(height) / 2;
+    f.render_widget(Paragraph::new(lines), Rect { x, y, width: width.min(area.width), height: height.min(area.height) });
+}
+
+fn millis() -> u128 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis())
+}
+
 fn spinner() -> char {
     const FRAMES: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
-    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
-    FRAMES[(ms / 80) as usize % FRAMES.len()]
+    FRAMES[(millis() / 80) as usize % FRAMES.len()]
 }
 
 struct StatWidths {
