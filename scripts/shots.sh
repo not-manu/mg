@@ -5,57 +5,82 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 work="$root/.tmp/shots"
 out="$root/docs/shots"
 mg="$root/target/release/mg"
-mkdir -p "$work/tapes" "$work/raw" "$out"
+winid="$work/winid"
+title=mgshot
+t() { tmux -L mgshot "$@"; }
+now() { perl -MTime::HiRes=time -e 'printf "%.3f", time'; }
 
+rm -rf "$work/raw"
+mkdir -p "$work/raw" "$out"
 cargo build --release -q --manifest-path "$root/Cargo.toml"
+swiftc -O -o "$winid" "$root/scripts/shots/winid.swift"
 sh "$root/scripts/shots/fixture.sh" "$work/dirty/ratatui"
 sh "$root/scripts/shots/fixture.sh" "$work/clean/ratatui" clean
 
-theme='{"name":"flexoki","background":"#100F0F","foreground":"#CECDC3","cursor":"#100F0F","selection":"#403E3C","black":"#100F0F","red":"#D14D41","green":"#879A39","yellow":"#D0A215","blue":"#4385BE","magenta":"#CE5D97","purple":"#CE5D97","cyan":"#3AA99F","white":"#CECDC3","brightBlack":"#575653","brightRed":"#D14D41","brightGreen":"#879A39","brightYellow":"#D0A215","brightBlue":"#4385BE","brightMagenta":"#CE5D97","brightPurple":"#CE5D97","brightCyan":"#3AA99F","brightWhite":"#FFFCF0"}'
+open_mg() {
+  t kill-server 2>/dev/null || true
+  open -na /Applications/Ghostty.app --args \
+    --title="$title" \
+    --window-decoration=none \
+    --window-width=150 \
+    --window-height=40 \
+    --custom-shader= \
+    --quit-after-last-window-closed=true \
+    --command="tmux -L mgshot -f /dev/null new-session -s s -c '$1' '$mg' \; set -g status off"
+  i=0
+  until id=$("$winid" "$title"); do
+    i=$((i + 1))
+    [ $i -lt 100 ] || { echo "ghostty window never showed up" >&2; exit 1; }
+    sleep 0.1
+  done
+  sleep 2
+}
 
-tape() {
-  name="$1"; repo="$2"; output="$3"; keys="$4"; tail="$5"
-  file="$work/tapes/$name.tape"
-  {
-    echo "Output \"$output\""
-    echo 'Set Shell "bash"'
-    echo 'Set FontFamily "Berkeley Mono"'
-    echo 'Set FontSize 26'
-    echo 'Set LineHeight 1.25'
-    echo 'Set Width 2600'
-    echo 'Set Height 1460'
-    echo 'Set Padding 24'
-    echo 'Set Framerate 20'
-    echo 'Set TypingSpeed 0'
-    echo "Set Theme $theme"
-    echo 'Hide'
-    echo "Type \"cd '$repo' && clear && '$mg'\""
-    echo 'Enter'
-    echo 'Sleep 2s'
-    printf '%s\n' "$keys"
-    echo 'Sleep 1s'
-    printf '%s\n' "$tail"
-  } > "$file"
-  vhs -q "$file"
+close_mg() {
+  t kill-server 2>/dev/null || true
+  sleep 1
+}
+
+keys() {
+  for k in "$@"; do
+    t send-keys -t s "$k"
+    sleep 0.15
+  done
+  sleep 1
 }
 
 still() {
-  for try in 1 2 3; do
-    tape "$1" "$2" "$work/raw/$1.gif" "$3" "Show
-Sleep 0.3s
-Screenshot \"$work/raw/$1.png\""
-    [ -s "$work/raw/$1.png" ] && break
-  done
-  [ -s "$work/raw/$1.png" ] || { echo "no $1.png" >&2; exit 1; }
-  rm -f "$work/raw/$1.gif"
+  name="$1"; repo="$2"; shift 2
+  open_mg "$repo"
+  [ $# -gt 0 ] && keys "$@"
+  screencapture -x -o -l "$id" "$work/raw/$name.png"
+  close_mg
 }
 
-still status "$work/dirty/ratatui" ''
-still branches "$work/dirty/ratatui" 'Type "2"'
-still commits "$work/dirty/ratatui" 'Type "3"
-Type "jjjjjjjj"'
-tape clean "$work/clean/ratatui" "$work/raw/clean.gif" '' 'Show
-Sleep 4.6s'
+animated() {
+  name="$1"; repo="$2"; seconds="$3"
+  frames="$work/raw/$name-frames"
+  mkdir -p "$frames"
+  open_mg "$repo"
+  start=$(now)
+  n=0
+  while perl -e "exit(!($(now) - $start < $seconds))"; do
+    n=$((n + 1))
+    screencapture -x -o -l "$id" "$frames/$(printf %04d $n).png"
+    sleep 0.05
+  done
+  fps=$(perl -e "printf '%.3f', $n / ($(now) - $start)")
+  close_mg
+  ffmpeg -loglevel error -threads 1 -y -framerate "$fps" -i "$frames/%04d.png" \
+    -filter_complex "[0:v]split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=none" \
+    "$work/raw/$name.gif"
+  rm -rf "$frames"
+}
+
+still status "$work/dirty/ratatui"
+still branches "$work/dirty/ratatui" 2
+still commits "$work/dirty/ratatui" 3 j j j j j j j j
+animated clean "$work/clean/ratatui" 4.6
 
 for f in "$work"/raw/*.png "$work"/raw/*.gif; do
   base=$(basename "$f")
