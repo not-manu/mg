@@ -44,6 +44,7 @@ fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> Result<()> {
         }
         app.highlight.drain();
         app.avatars.drain();
+        app.avatars.transmit(&mut std::io::stdout())?;
         app.poll_job();
     }
     Ok(())

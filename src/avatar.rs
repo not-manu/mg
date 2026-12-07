@@ -3,11 +3,16 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-pub const SIZE: u32 = 16;
+const SIZE: u32 = 32;
+const DIACRITICS: [char; 2] = ['\u{0305}', '\u{030D}'];
 
-pub type Pixels = Vec<[u8; 3]>;
+type Pixels = Vec<u8>;
 
 pub struct Avatars {
+    enabled: bool,
+    base: u32,
+    ids: HashMap<String, u32>,
+    unsent: Vec<(u32, Pixels)>,
     map: HashMap<String, Option<Pixels>>,
     pending: HashSet<String>,
     tried: HashSet<String>,
@@ -18,11 +23,16 @@ pub struct Avatars {
 impl Avatars {
     pub fn new() -> Self {
         let (tx, rx) = channel();
-        Avatars { map: HashMap::new(), pending: HashSet::new(), tried: HashSet::new(), tx, rx }
+        let enabled = std::env::var_os("GHOSTTY_RESOURCES_DIR").is_some()
+            || std::env::var_os("KITTY_WINDOW_ID").is_some()
+            || std::env::var("TERM_PROGRAM").is_ok_and(|t| t == "ghostty" || t == "kitty")
+            || std::env::var("TERM").is_ok_and(|t| t.contains("kitty") || t.contains("ghostty"));
+        let base = ((std::process::id() & 0xFF) << 16) | 0x8000;
+        Avatars { enabled, base, ids: HashMap::new(), unsent: Vec::new(), map: HashMap::new(), pending: HashSet::new(), tried: HashSet::new(), tx, rx }
     }
 
     pub fn request(&mut self, email: &str, sha: String, slug: Option<String>) {
-        if self.map.contains_key(email) || self.tried.contains(&sha) || !self.pending.insert(email.to_string()) {
+        if !self.enabled || self.map.contains_key(email) || self.tried.contains(&sha) || !self.pending.insert(email.to_string()) {
             return;
         }
         self.tried.insert(sha.clone());
@@ -34,8 +44,29 @@ impl Avatars {
         });
     }
 
-    pub fn get(&self, email: &str) -> Option<&Pixels> {
-        self.map.get(email)?.as_ref()
+    pub fn cells(&self, email: &str) -> Option<[(String, ratatui::style::Color); 2]> {
+        let id = *self.ids.get(email)?;
+        let color = ratatui::style::Color::Rgb((id >> 16) as u8, (id >> 8) as u8, id as u8);
+        Some(DIACRITICS.map(|col| (format!("\u{10EEEE}{}{col}", DIACRITICS[0]), color)))
+    }
+
+    pub fn transmit(&mut self, out: &mut impl std::io::Write) -> std::io::Result<()> {
+        let tmux = std::env::var_os("TMUX").is_some();
+        for (id, pixels) in self.unsent.drain(..) {
+            let data = base64(&pixels);
+            let chunks: Vec<&[u8]> = data.as_bytes().chunks(4096).collect();
+            for (i, chunk) in chunks.iter().enumerate() {
+                let more = u8::from(i + 1 < chunks.len());
+                let keys = if i == 0 { format!("a=T,U=1,f=24,s={SIZE},v={SIZE},i={id},c=2,r=1,q=2,m={more}") } else { format!("m={more}") };
+                let seq = format!("\x1b_G{keys};{}\x1b\\", std::str::from_utf8(chunk).unwrap_or_default());
+                if tmux {
+                    write!(out, "\x1bPtmux;{}\x1b\\", seq.replace('\x1b', "\x1b\x1b"))?;
+                } else {
+                    out.write_all(seq.as_bytes())?;
+                }
+            }
+        }
+        out.flush()
     }
 
     pub fn is_pending(&self) -> bool {
@@ -47,6 +78,11 @@ impl Avatars {
         while let Ok((email, pixels)) = self.rx.try_recv() {
             self.pending.remove(&email);
             if let Some(pixels) = pixels {
+                if let Some(pixels) = &pixels {
+                    let id = self.base + self.ids.len() as u32 + 1;
+                    self.ids.insert(email.clone(), id);
+                    self.unsent.push((id, pixels.clone()));
+                }
                 self.map.insert(email, pixels);
             }
             any = true;
@@ -86,7 +122,7 @@ fn load(email: &str, sha: &str, slug: Option<&str>) -> Option<Option<Pixels>> {
     };
     let Ok(image) = image::load_from_memory(&bytes) else { return Some(None) };
     let image = image::imageops::resize(&image.to_rgb8(), SIZE, SIZE, image::imageops::FilterType::Triangle);
-    Some(Some(image.pixels().map(|p| p.0).collect()))
+    Some(Some(image.into_raw()))
 }
 
 fn url(email: &str, sha: &str, slug: Option<&str>) -> Result<Option<String>, ()> {
@@ -119,4 +155,16 @@ fn fetch(url: &str) -> Option<Vec<u8>> {
         .output()
         .ok()?;
     (out.status.success() && !out.stdout.is_empty()).then_some(out.stdout)
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = chunk.iter().enumerate().fold(0u32, |n, (i, &b)| n | (b as u32) << (16 - 8 * i));
+        for i in 0..4 {
+            out.push(if i <= chunk.len() { ABC[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
+        }
+    }
+    out
 }

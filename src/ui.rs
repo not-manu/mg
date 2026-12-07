@@ -6,20 +6,22 @@ use ratatui::widgets::{Clear, Paragraph};
 
 use crate::app::{App, Focus, View, ago};
 use crate::diff::LineKind;
-use crate::avatar;
 use crate::git::{Change, Kind, Sync};
 use crate::popup::Popup;
 use crate::theme::{self, *};
 use crate::tree::{Row, TreeView};
 
 pub fn draw(f: &mut Frame, app: &mut App) {
-    let [main, status] = Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(f.area());
+    let [main, _, status] =
+        Layout::vertical([Constraint::Fill(1), Constraint::Length(1), Constraint::Length(1)]).areas(f.area());
     let widest = app.status.rows.iter().map(row_width).max().unwrap_or(0) as u16;
-    let left_width = (widest + 4).clamp(40, (main.width * 2 / 5).max(40));
+    let left_width = (widest + 6).clamp(44, (main.width * 2 / 5).max(44));
     let [left, _, diff] =
-        Layout::horizontal([Constraint::Length(left_width), Constraint::Length(2), Constraint::Fill(1)]).areas(main);
+        Layout::horizontal([Constraint::Length(left_width), Constraint::Length(3), Constraint::Fill(1)]).areas(main);
     app.page = diff.height.saturating_sub(1) as usize;
-    let panels: [Rect; 3] = Layout::vertical([Constraint::Fill(2), Constraint::Fill(1), Constraint::Fill(2)]).areas(left);
+    f.render_widget(Paragraph::new("").style(Style::new().bg(BLACK)), Rect { height: f.area().height, ..left });
+    let inner = Rect { y: left.y + 1, height: left.height.saturating_sub(1), ..left };
+    let panels: [Rect; 3] = Layout::vertical([Constraint::Fill(2), Constraint::Fill(1), Constraint::Fill(2)]).areas(inner);
     for (view, area) in View::ALL.into_iter().zip(panels) {
         draw_panel(f, app, view, area);
     }
@@ -40,7 +42,7 @@ fn draw_panel(f: &mut Frame, app: &App, view: View, area: Rect) {
             None => ("3", "commits", app.log.sel, app.log.commits.len()),
         },
     };
-    let bg = if active { UI } else { Color::Reset };
+    let bg = if active { UI } else { BLACK };
     let mut title = vec![
         Span::raw(" "),
         Span::styled(format!(" {n} "), Style::new().fg(if active { TX2 } else { TX3 }).bg(bg)),
@@ -50,11 +52,11 @@ fn draw_panel(f: &mut Frame, app: &App, view: View, area: Rect) {
         title.push(Span::styled(format!(" {} of {len}", sel + 1), Style::new().fg(TX3)));
     }
     f.render_widget(Paragraph::new(Line::from(title)), Rect { height: 1, ..area });
-    let list = Rect { y: area.y + 1, height: area.height.saturating_sub(2), ..area };
+    let list = Rect { x: area.x + 1, y: area.y + 1, width: area.width.saturating_sub(2), height: area.height.saturating_sub(2) };
     let cursor = match (active, &app.focus) {
         (true, Focus::List) => UI,
         (true, Focus::Diff) => UI_FAINT,
-        _ => Color::Reset,
+        _ => BLACK,
     };
     match view {
         View::Status => draw_tree(f, &app.status, false, cursor, list, "clean"),
@@ -202,7 +204,7 @@ fn draw_commits(f: &mut Frame, app: &App, cursor: Color, area: Rect) {
         .enumerate()
         .map(|(i, c)| {
             let time = ago(c.time);
-            let room = width.saturating_sub(2 + c.short.len() + 4 + time.len() + 2);
+            let room = width.saturating_sub(2 + c.short.len() + 6 + time.len() + 2);
             let subject: String = c.subject.chars().take(room).collect();
             let pad = room.saturating_sub(subject.chars().count());
             let hash = match c.sync {
@@ -210,16 +212,22 @@ fn draw_commits(f: &mut Frame, app: &App, cursor: Color, area: Rect) {
                 Sync::Pushed => YELLOW,
                 Sync::Merged => GREEN,
             };
-            let line = Line::from(vec![
+            let mut spans = vec![
                 Span::raw("  "),
                 Span::styled(c.short.as_str(), Style::new().fg(hash)),
-                Span::raw(" "),
-                Span::styled(theme::initials(&c.author), Style::new().fg(theme::author_color(&c.author))),
-                Span::raw(" "),
+                Span::raw("  "),
+            ];
+            match app.avatars.cells(&c.email) {
+                Some(cells) => spans.extend(cells.map(|(s, fg)| Span::styled(s, Style::new().fg(fg)))),
+                None => spans.push(Span::styled(theme::initials(&c.author), Style::new().fg(theme::author_color(&c.author)))),
+            }
+            spans.extend([
+                Span::raw("  "),
                 Span::styled(subject, Style::new().fg(TX)),
                 Span::raw(" ".repeat(pad + 1)),
                 Span::styled(time, Style::new().fg(TX2)),
             ]);
+            let line = Line::from(spans);
             if top + i == app.log.sel { line.style(Style::new().bg(cursor)) } else { line }
         })
         .collect();
@@ -259,35 +267,6 @@ fn draw_diff(f: &mut Frame, app: &App, area: Rect) {
         })
         .collect();
     f.render_widget(Paragraph::new(lines), area);
-    if let (View::Log, None, 0, Some(commit)) = (app.view, &app.log.open, app.scroll, app.log.selected()) {
-        if let Some(pixels) = app.avatars.get(&commit.email) {
-            draw_avatar(f, pixels, area);
-        }
-    }
-}
-
-fn draw_avatar(f: &mut Frame, pixels: &[[u8; 3]], area: Rect) {
-    let size = avatar::SIZE as usize;
-    let (width, height) = (size as u16, (size / 2) as u16);
-    if area.width < width + 40 || area.height < height {
-        return;
-    }
-    let rgb = |p: [u8; 3]| Color::Rgb(p[0], p[1], p[2]);
-    let lines: Vec<Line> = (0..size / 2)
-        .map(|row| {
-            Line::from(
-                (0..size)
-                    .map(|x| {
-                        let (top, bottom) = (pixels[row * 2 * size + x], pixels[(row * 2 + 1) * size + x]);
-                        Span::styled("▀", Style::new().fg(rgb(top)).bg(rgb(bottom)))
-                    })
-                    .collect::<Vec<_>>(),
-            )
-        })
-        .collect();
-    let spot = Rect { x: area.x + area.width - width - 1, y: area.y, width, height };
-    f.render_widget(Clear, spot);
-    f.render_widget(Paragraph::new(lines), spot);
 }
 
 fn code_spans<'a>(

@@ -5,6 +5,7 @@ const fn hex(v: u32) -> Color {
     Color::Rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
 }
 
+pub const BLACK: Color = hex(0x100F0F);
 pub const TX: Color = hex(0xCECDC3);
 pub const TX2: Color = hex(0x878580);
 pub const TX3: Color = hex(0x575653);

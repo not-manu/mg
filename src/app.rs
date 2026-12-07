@@ -199,6 +199,7 @@ impl App {
         self.hl_files.clear();
         self.highlight.next_generation();
         self.scroll = 0;
+        self.request_avatars();
         match (self.view, &self.log.open) {
             (View::Status, _) => {
                 let files = self.status.files();
@@ -239,7 +240,6 @@ impl App {
             (View::Log, None) => {
                 let Some(commit) = self.log.selected() else { return };
                 let header = format!("{}  {}  {}", commit.short, commit.author, ago(commit.time));
-                self.avatars.request(&commit.email, commit.id.to_string(), self.github.clone());
                 let message: Vec<String> = commit.message.lines().map(String::from).collect();
                 self.diff.push(DiffLine::plain(LineKind::Info, header));
                 self.diff.push(DiffLine::plain(LineKind::Info, ""));
@@ -249,6 +249,14 @@ impl App {
                 let changes = self.commit_changes();
                 self.push_section(None, changes, Source::Commit, true);
             }
+        }
+    }
+
+    fn request_avatars(&mut self) {
+        let (sel, span) = (self.log.sel, self.page.max(20));
+        let end = (sel + span).min(self.log.commits.len());
+        for c in &self.log.commits[sel.saturating_sub(span).min(end)..end] {
+            self.avatars.request(&c.email, c.id.to_string(), self.github.clone());
         }
     }
 
