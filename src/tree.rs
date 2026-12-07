@@ -20,6 +20,13 @@ impl Row {
     pub fn is_dir(&self) -> bool {
         self.change.is_none()
     }
+
+    pub fn contains(&self, path: &str) -> bool {
+        match self.change {
+            Some(_) => self.path == path,
+            None => self.path.is_empty() || path.strip_prefix(&self.path).is_some_and(|rest| rest.starts_with('/')),
+        }
+    }
 }
 
 pub enum Nav {
@@ -72,11 +79,10 @@ impl TreeView {
         if let Some(i) = row.change {
             return vec![i];
         }
-        let prefix = format!("{}/", row.path);
         rows(&self.changes, &HashSet::new())
             .into_iter()
             .filter_map(|r| r.change)
-            .filter(|&i| self.changes[i].path.starts_with(&prefix))
+            .filter(|&i| row.contains(&self.changes[i].path))
             .collect()
     }
 
@@ -117,8 +123,14 @@ fn rows(changes: &[Change], collapsed: &HashSet<String>) -> Vec<Row> {
         }
         dir.files.push((file.to_string(), i));
     }
-    let mut out = Vec::new();
-    flatten(&root, "", 0, changes, collapsed, &mut out);
+    if changes.is_empty() {
+        return Vec::new();
+    }
+    let expanded = !collapsed.contains("");
+    let mut out = vec![Row { depth: 0, name: "/".into(), path: String::new(), change: None, expanded }];
+    if expanded {
+        flatten(&root, "", 1, changes, collapsed, &mut out);
+    }
     out
 }
 

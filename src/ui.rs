@@ -83,8 +83,7 @@ fn tree_line<'a>(row: &'a Row, changes: &[Change], commit: bool, width: usize) -
         spans.push(if level == 0 { Span::raw("  ") } else { Span::styled("│ ", Style::new().fg(UI)) });
     }
     let Some(i) = row.change else {
-        let prefix = format!("{}/", row.path);
-        let staged = if commit { None } else { stage_color(changes.iter().filter(|c| c.path.starts_with(&prefix))) };
+        let staged = if commit { None } else { stage_color(changes.iter().filter(|c| row.contains(&c.path))) };
         let (marker, marker_fg) = if row.expanded { ("- ", BLUE) } else { ("+ ", GREY) };
         let name = Style::new().fg(staged.unwrap_or(BLUE));
         let name = if row.expanded { name.add_modifier(Modifier::BOLD) } else { name };
