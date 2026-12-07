@@ -2,7 +2,9 @@
 
 A git TUI written in Rust that opens instantly.
 
-![mg](docs/mg.png)
+<img src="docs/shots/status-9eaed34e.png" alt="mg: files, branches and commits with a staged diff" width="100%">
+
+<img src="docs/shots/commit-01e7c789.png" alt="a commit with its stat bars and diff" width="49%"> <img src="docs/shots/graph-72ee769b.png" alt="branch graph with authors, coauthors and line counts" width="49%">
 
 #### Try it
 
@@ -24,16 +26,8 @@ curl -LsSf https://github.com/not-manu/mg/releases/latest/download/mg-installer.
 
 Then run `mg` in any repo. Update with `bun update -g @not-manu/mg` or by rerunning the curl line.
 
-#### Look
-
-![files](docs/shots/status-4cf9f7cf.png)
-
-![commit](docs/shots/commit-604fc3d1.png)
-
-![graph](docs/shots/graph-966df569.png)
-
-![clean](docs/shots/clean-ae3369c3.gif)
-
 #### Why
+
+<img align="right" src="docs/shots/clean-a5f37d33.gif" alt="a cat sleeping on a clean working tree" width="19%">
 
 LAZY GIT IS SLOW AS FUCK!!!!!!!!!!!!!!!!!!!!!!!!!!!!1111

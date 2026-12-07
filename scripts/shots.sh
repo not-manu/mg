@@ -89,7 +89,7 @@ animated() {
 
 still status 0:0:150:40 "$work/dirty/ratatui" g g
 still graph 46:0:104:24 "$work/dirty/ratatui" 2 g g
-still commit 46:0:104:22 "$work/dirty/ratatui" 3 g g j j j j j j j j
+still commit 46:0:104:24 "$work/dirty/ratatui" 3 g g j j j j j j j j
 animated clean 75:11:40:15 "$work/clean/ratatui" 4.6
 
 for f in "$work"/raw/*.png "$work"/raw/*.gif; do
