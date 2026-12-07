@@ -35,7 +35,7 @@ fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> Result<()> {
         }
         let background = app.job.is_some() || app.pushing.is_some();
         let busy = app.highlight.is_pending() || app.avatars.is_pending() || background;
-        if !busy || event::poll(Duration::from_millis(if background { 100 } else { 10 }))? {
+        if !busy || event::poll(Duration::from_millis(if background { 80 } else { 10 }))? {
             match event::read()? {
                 Event::Key(key) if key.kind != KeyEventKind::Release => app.key(key),
                 Event::FocusGained => app.refresh(),

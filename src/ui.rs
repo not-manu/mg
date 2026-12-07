@@ -78,7 +78,7 @@ fn draw_branches(f: &mut Frame, app: &App, cursor: Color, area: Rect) {
         .take(height)
         .enumerate()
         .map(|(i, b)| {
-            let time = if app.pushing.as_deref() == Some(b.name.as_str()) { "pushing".to_string() } else { ago(b.time) };
+            let time = if app.pushing.as_deref() == Some(b.name.as_str()) { format!("{} pushing", spinner()) } else { ago(b.time) };
             let track = track_text(b.track);
             let room = width.saturating_sub(4 + track.len() + time.len() + 3);
             let name: String = b.name.chars().take(room).collect();
@@ -359,7 +359,7 @@ pub fn draw_popup(f: &mut Frame, popup: &Popup, error: Option<&str>, screen: Rec
 
 fn draw_hints(f: &mut Frame, app: &App, area: Rect) {
     let track = app.branches.iter().find(|b| b.current).map_or(String::new(), |b| track_text(b.track));
-    let pushing = if app.pushing.is_some() { " pushing" } else { "" };
+    let pushing = if app.pushing.is_some() { format!(" {} pushing", spinner()) } else { String::new() };
     let right = format!("{}@{}{track}{pushing} ", app.name, app.branch);
     let hints: &[(&str, &str)] = match (app.view, app.log.open.is_some()) {
         (View::Status, _) => &[("space", "stage"), ("a", "all"), ("c", "commit"), ("d", "discard"), ("p", "pull"), ("P", "push"), ("tab", "panel"), ("0", "diff"), ("q", "quit")],
@@ -368,7 +368,7 @@ fn draw_hints(f: &mut Frame, app: &App, area: Rect) {
         (View::Log, true) => &[("esc", "commits"), ("tab", "panel"), ("0", "diff"), ("q", "quit")],
     };
     let left = match (&app.error, &app.job) {
-        (_, Some((job, _))) => Line::styled(format!(" {job}..."), Style::new().fg(TX2)),
+        (_, Some((job, _))) => Line::styled(format!(" {} {job}", spinner()), Style::new().fg(TX2)),
         (Some(e), _) => Line::styled(format!(" {e}"), Style::new().fg(RED)),
         (None, _) => Line::from(hint_spans(hints)),
     };
@@ -387,4 +387,10 @@ fn track_text(track: Option<(usize, usize)>) -> String {
         out += &format!(" v{behind}");
     }
     out
+}
+
+fn spinner() -> char {
+    const FRAMES: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    FRAMES[(ms / 80) as usize % FRAMES.len()]
 }
