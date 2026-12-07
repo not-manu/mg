@@ -23,10 +23,11 @@ pub struct Avatars {
 impl Avatars {
     pub fn new() -> Self {
         let (tx, rx) = channel();
-        let enabled = std::env::var_os("GHOSTTY_RESOURCES_DIR").is_some()
+        let enabled = std::env::var_os("TMUX").is_none()
+            && (std::env::var_os("GHOSTTY_RESOURCES_DIR").is_some()
             || std::env::var_os("KITTY_WINDOW_ID").is_some()
             || std::env::var("TERM_PROGRAM").is_ok_and(|t| t == "ghostty" || t == "kitty")
-            || std::env::var("TERM").is_ok_and(|t| t.contains("kitty") || t.contains("ghostty"));
+            || std::env::var("TERM").is_ok_and(|t| t.contains("kitty") || t.contains("ghostty")));
         let base = ((std::process::id() & 0xFF) << 16) | 0x8000;
         Avatars { enabled, base, ids: HashMap::new(), unsent: Vec::new(), map: HashMap::new(), pending: HashSet::new(), tried: HashSet::new(), tx, rx }
     }

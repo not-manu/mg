@@ -12,14 +12,16 @@ use crate::theme::{self, *};
 use crate::tree::{Row, TreeView};
 
 pub fn draw(f: &mut Frame, app: &mut App) {
+    let screen = f.area();
+    let body = Rect { width: screen.width.saturating_sub(2), height: screen.height.saturating_sub(1), ..screen };
     let [main, _, status] =
-        Layout::vertical([Constraint::Fill(1), Constraint::Length(1), Constraint::Length(1)]).areas(f.area());
+        Layout::vertical([Constraint::Fill(1), Constraint::Length(1), Constraint::Length(1)]).areas(body);
     let widest = app.status.rows.iter().map(row_width).max().unwrap_or(0) as u16;
     let left_width = (widest + 6).clamp(44, (main.width * 2 / 5).max(44));
     let [left, _, diff] =
         Layout::horizontal([Constraint::Length(left_width), Constraint::Length(3), Constraint::Fill(1)]).areas(main);
     app.page = diff.height.saturating_sub(1) as usize;
-    f.render_widget(Paragraph::new("").style(Style::new().bg(BLACK)), Rect { height: f.area().height, ..left });
+    f.render_widget(Paragraph::new("").style(Style::new().bg(BLACK)), Rect { height: screen.height, ..left });
     let inner = Rect { y: left.y + 1, height: left.height.saturating_sub(1), ..left };
     let panels: [Rect; 3] = Layout::vertical([Constraint::Fill(2), Constraint::Fill(1), Constraint::Fill(2)]).areas(inner);
     for (view, area) in View::ALL.into_iter().zip(panels) {
@@ -42,14 +44,13 @@ fn draw_panel(f: &mut Frame, app: &App, view: View, area: Rect) {
             None => ("3", "commits", app.log.sel, app.log.commits.len()),
         },
     };
-    let bg = if active { UI } else { BLACK };
     let mut title = vec![
-        Span::raw(" "),
-        Span::styled(format!(" {n} "), Style::new().fg(if active { TX2 } else { TX3 }).bg(bg)),
-        Span::styled(format!("{name} "), Style::new().fg(if active { TAB } else { TX2 }).bg(bg)),
+        Span::raw("  "),
+        Span::styled(format!("{n} "), Style::new().fg(if active { TX2 } else { TX3 })),
+        Span::styled(name, Style::new().fg(if active { ORANGE } else { TX2 })),
     ];
     if len > 0 {
-        title.push(Span::styled(format!(" {} of {len}", sel + 1), Style::new().fg(TX3)));
+        title.push(Span::styled(format!("  {} of {len}", sel + 1), Style::new().fg(TX3)));
     }
     f.render_widget(Paragraph::new(Line::from(title)), Rect { height: 1, ..area });
     let list = Rect { x: area.x + 1, y: area.y + 1, width: area.width.saturating_sub(2), height: area.height.saturating_sub(2) };
@@ -79,7 +80,7 @@ fn draw_branches(f: &mut Frame, app: &App, cursor: Color, area: Rect) {
         .map(|(i, b)| {
             let time = if app.pushing.as_deref() == Some(b.name.as_str()) { "pushing".to_string() } else { ago(b.time) };
             let track = track_text(b.track);
-            let room = width.saturating_sub(4 + track.len() + time.len() + 2);
+            let room = width.saturating_sub(4 + track.len() + time.len() + 3);
             let name: String = b.name.chars().take(room).collect();
             let pad = room.saturating_sub(name.chars().count());
             let line = Line::from(vec![
@@ -204,7 +205,7 @@ fn draw_commits(f: &mut Frame, app: &App, cursor: Color, area: Rect) {
         .enumerate()
         .map(|(i, c)| {
             let time = ago(c.time);
-            let room = width.saturating_sub(2 + c.short.len() + 6 + time.len() + 2);
+            let room = width.saturating_sub(2 + c.short.len() + 6 + time.len() + 3);
             let subject: String = c.subject.chars().take(room).collect();
             let pad = room.saturating_sub(subject.chars().count());
             let hash = match c.sync {
@@ -372,7 +373,7 @@ fn draw_hints(f: &mut Frame, app: &App, area: Rect) {
         (None, _) => Line::from(hint_spans(hints)),
     };
     let [l, r] = Layout::horizontal([Constraint::Fill(1), Constraint::Length(right.len() as u16)]).areas(area);
-    f.render_widget(Paragraph::new(left), l);
+    f.render_widget(Paragraph::new(left), Rect { x: l.x + 1, width: l.width.saturating_sub(1), ..l });
     f.render_widget(Paragraph::new(Line::styled(right, Style::new().fg(TX2))), r);
 }
 
