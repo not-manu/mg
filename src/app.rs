@@ -59,6 +59,7 @@ pub struct App {
     pub page: usize,
     pending_g: bool,
     pub error: Option<String>,
+    pub input: Option<String>,
     pub quit: bool,
 }
 
@@ -80,6 +81,7 @@ impl App {
             page: 20,
             pending_g: false,
             error: None,
+            input: None,
             quit: false,
         };
         app.refresh();
@@ -345,13 +347,58 @@ impl App {
         self.refresh();
     }
 
+    fn input_key(&mut self, key: KeyEvent) {
+        let Some(input) = self.input.as_mut() else { return };
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        match key.code {
+            KeyCode::Esc => self.input = None,
+            KeyCode::Char('c') if ctrl => self.input = None,
+            KeyCode::Char('u') if ctrl => input.clear(),
+            KeyCode::Char('w') if ctrl => {
+                let keep = input.trim_end().rfind(' ').map_or(0, |i| i + 1);
+                input.truncate(keep);
+            }
+            KeyCode::Backspace => {
+                input.pop();
+            }
+            KeyCode::Char(c) => input.push(c),
+            KeyCode::Enter => {
+                let message = self.input.take().unwrap_or_default();
+                if message.trim().is_empty() {
+                    return;
+                }
+                if let Err(e) = self.repo.commit(&message) {
+                    self.error = Some(e.to_string());
+                    self.input = Some(message);
+                }
+                self.refresh();
+            }
+            _ => {}
+        }
+    }
+
+    fn start_commit(&mut self) {
+        if self.view != View::Status {
+            return;
+        }
+        if self.status.changes.iter().all(|c| c.staged.is_none()) {
+            self.error = Some("nothing staged".into());
+            return;
+        }
+        self.input = Some(String::new());
+    }
+
     pub fn key(&mut self, key: KeyEvent) {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let half = (self.page / 2).max(1) as isize;
         let g = std::mem::take(&mut self.pending_g);
         self.error = None;
+        if self.input.is_some() {
+            return self.input_key(key);
+        }
         match key.code {
             KeyCode::Char('c') if ctrl => self.quit = true,
+            KeyCode::Char('c') => self.start_commit(),
             KeyCode::Char('d') if ctrl => self.move_by(half),
             KeyCode::Char('u') if ctrl => self.move_by(-half),
             KeyCode::Char('e') if ctrl => self.scroll_by(1),

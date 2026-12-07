@@ -243,23 +243,47 @@ fn code_spans<'a>(
         .collect()
 }
 
+fn draw_input(f: &mut Frame, app: &App, input: &str, area: Rect) {
+    let right: Vec<Span> = match &app.error {
+        Some(e) => vec![Span::styled(format!("{e} "), Style::new().fg(RED))],
+        None => hint_spans(&[("enter", "commit"), ("esc", "cancel")]),
+    };
+    let right_width = right.iter().map(|s| s.width()).sum::<usize>() as u16;
+    let [l, r] = Layout::horizontal([Constraint::Fill(1), Constraint::Length(right_width)]).areas(area);
+    let prefix = vec![Span::styled(" INS ", Style::new().fg(BG).bg(GREEN)), Span::raw("  ")];
+    let prefix_width = prefix.iter().map(|s| s.width()).sum::<usize>();
+    let room = (l.width as usize).saturating_sub(prefix_width + 1);
+    let skip = input.chars().count().saturating_sub(room);
+    let shown: String = input.chars().skip(skip).collect();
+    let cursor = l.x + (prefix_width + shown.chars().count()) as u16;
+    let line = Line::from([prefix, vec![Span::styled(shown, Style::new().fg(TX))]].concat());
+    f.render_widget(Paragraph::new(line).style(Style::new().bg(UI_FAINT)), l);
+    f.render_widget(Paragraph::new(Line::from(right)).style(Style::new().bg(UI_FAINT)), r);
+    f.set_cursor_position((cursor, area.y));
+}
+
+fn hint_spans(hints: &[(&str, &str)]) -> Vec<Span<'static>> {
+    hints
+        .iter()
+        .flat_map(|(key, action)| {
+            [Span::styled(format!(" {key} "), Style::new().fg(TX)), Span::styled(format!("{action} "), Style::new().fg(TX2))]
+        })
+        .collect()
+}
+
 fn draw_hints(f: &mut Frame, app: &App, area: Rect) {
+    if let Some(input) = &app.input {
+        return draw_input(f, app, input, area);
+    }
     let right = format!("{}@{} ", app.name, app.branch);
     let hints: &[(&str, &str)] = match (app.view, app.log.open.is_some()) {
-        (View::Status, _) => &[("space", "stage"), ("a", "all"), ("tab", "diff"), ("2", "log"), ("q", "quit")],
+        (View::Status, _) => &[("space", "stage"), ("a", "all"), ("c", "commit"), ("tab", "diff"), ("2", "log"), ("q", "quit")],
         (View::Log, false) => &[("enter", "files"), ("tab", "diff"), ("1", "status"), ("q", "quit")],
         (View::Log, true) => &[("esc", "commits"), ("tab", "diff"), ("1", "status"), ("q", "quit")],
     };
     let left = match &app.error {
         Some(e) => Line::styled(format!(" {e}"), Style::new().fg(RED)),
-        None => Line::from(
-            hints
-                .iter()
-                .flat_map(|(key, action)| {
-                    [Span::styled(format!(" {key} "), Style::new().fg(TX)), Span::styled(format!("{action} "), Style::new().fg(TX2))]
-                })
-                .collect::<Vec<_>>(),
-        ),
+        None => Line::from(hint_spans(hints)),
     };
     let [l, r] = Layout::horizontal([Constraint::Fill(1), Constraint::Length(right.len() as u16)]).areas(area);
     f.render_widget(Paragraph::new(left), l);

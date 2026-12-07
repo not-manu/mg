@@ -175,7 +175,22 @@ impl Repo {
         Ok(())
     }
 
-    pub fn log(&self, skip: usize, limit: usize) -> Result<Vec<Commit>> {
+    pub fn commit(&self, message: &str) -> Result<()> {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(self.workdir())
+            .args(["commit", "--quiet", "-m", message])
+            .stdin(std::process::Stdio::null())
+            .output()?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr);
+            let err = err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("git commit failed");
+            anyhow::bail!("{}", err.trim());
+        }
+        Ok(())
+    }
+
+    pub fn log(&self,skip: usize, limit: usize) -> Result<Vec<Commit>> {
         use gix::revision::walk::Sorting;
         let Ok(head) = self.repo.head_id() else { return Ok(Vec::new()) };
         let walk = head.ancestors().sorting(Sorting::ByCommitTime(Default::default())).all()?;
