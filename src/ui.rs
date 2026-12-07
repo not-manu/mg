@@ -45,9 +45,9 @@ fn draw_panel(f: &mut Frame, app: &App, view: View, area: Rect) {
         },
     };
     let mut title = vec![
-        Span::raw("  "),
-        Span::styled(format!("{n} "), Style::new().fg(if active { ORANGE_DARK } else { TX3 })),
-        Span::styled(name, Style::new().fg(if active { ORANGE } else { TX2 })),
+        Span::raw(" "),
+        Span::styled(format!(" {n} "), if active { Style::new().fg(BLACK).bg(GREEN) } else { Style::new().fg(TX3) }),
+        Span::styled(format!("{name} "), if active { Style::new().fg(BLACK).bg(GREEN) } else { Style::new().fg(TX2) }),
     ];
     if len > 0 {
         title.push(Span::styled(format!("  {} of {len}", sel + 1), Style::new().fg(TX3)));
@@ -360,21 +360,78 @@ pub fn draw_popup(f: &mut Frame, popup: &Popup, error: Option<&str>, screen: Rec
 fn draw_hints(f: &mut Frame, app: &App, area: Rect) {
     let track = app.branches.iter().find(|b| b.current).map_or(String::new(), |b| track_text(b.track));
     let pushing = if app.pushing.is_some() { format!(" {} pushing", spinner()) } else { String::new() };
-    let right = format!("{}@{}{track}{pushing} ", app.name, app.branch);
-    let hints: &[(&str, &str)] = match (app.view, app.log.open.is_some()) {
-        (View::Status, _) => &[("space", "stage"), ("a", "all"), ("c", "commit"), ("d", "discard"), ("p", "pull"), ("P", "push"), ("tab", "panel"), ("0", "diff"), ("q", "quit")],
-        (View::Branches, _) => &[("space", "checkout"), ("tab", "panel"), ("0", "diff"), ("q", "quit")],
-        (View::Log, false) => &[("enter", "files"), ("tab", "panel"), ("0", "diff"), ("q", "quit")],
-        (View::Log, true) => &[("esc", "commits"), ("tab", "panel"), ("0", "diff"), ("q", "quit")],
-    };
+    let right = format!(" {}@{}{track}{pushing} ", app.name, app.branch);
     let left = match (&app.error, &app.job) {
         (_, Some((job, _))) => Line::styled(format!(" {} {job}", spinner()), Style::new().fg(TX2)),
         (Some(e), _) => Line::styled(format!(" {e}"), Style::new().fg(RED)),
-        (None, _) => Line::from(hint_spans(hints)),
+        (None, _) => Line::from(vec![Span::styled(" ?", Style::new().fg(TX2)), Span::styled(" keys", Style::new().fg(TX3))]),
     };
-    let [l, r] = Layout::horizontal([Constraint::Fill(1), Constraint::Length(right.len() as u16)]).areas(area);
+    let width = right.chars().count() as u16;
+    let [l, r] = Layout::horizontal([Constraint::Fill(1), Constraint::Length(width)]).areas(area);
     f.render_widget(Paragraph::new(left), Rect { x: l.x + 1, width: l.width.saturating_sub(1), ..l });
-    f.render_widget(Paragraph::new(Line::styled(right, Style::new().fg(TX2))), r);
+    f.render_widget(Paragraph::new(Line::styled(right, Style::new().fg(TX2).bg(UI_FAINT))), r);
+    if app.help {
+        draw_keys(f, app, Rect { y: 0, height: area.y, ..area });
+    }
+}
+
+fn keys(app: &App) -> &'static [(&'static str, &'static str)] {
+    match (app.view, app.log.open.is_some()) {
+        (View::Status, _) => &[
+            ("space", "stage / unstage"),
+            ("a", "stage all"),
+            ("c", "commit"),
+            ("d", "discard"),
+            ("p", "pull"),
+            ("P", "push"),
+            ("tab", "next panel"),
+            ("0", "focus diff"),
+            ("r", "refresh"),
+            ("q", "quit"),
+        ],
+        (View::Branches, _) => &[
+            ("space", "checkout"),
+            ("p", "pull"),
+            ("P", "push"),
+            ("tab", "next panel"),
+            ("0", "focus diff"),
+            ("q", "quit"),
+        ],
+        (View::Log, false) => &[
+            ("enter", "commit files"),
+            ("p", "pull"),
+            ("P", "push"),
+            ("tab", "next panel"),
+            ("0", "focus diff"),
+            ("q", "quit"),
+        ],
+        (View::Log, true) => &[("esc", "back to commits"), ("tab", "next panel"), ("0", "focus diff"), ("q", "quit")],
+    }
+}
+
+fn draw_keys(f: &mut Frame, app: &App, above: Rect) {
+    let keys = keys(app);
+    let key_width = keys.iter().map(|(k, _)| k.len()).max().unwrap_or(0);
+    let width = keys.iter().map(|(_, d)| d.len()).max().unwrap_or(0) + key_width + 6;
+    let lines: Vec<Line> = keys
+        .iter()
+        .map(|(k, d)| {
+            Line::from(vec![
+                Span::styled(format!("  {k:<key_width$}  "), Style::new().fg(CYAN)),
+                Span::styled(*d, Style::new().fg(TX)),
+            ])
+        })
+        .collect();
+    let height = lines.len() as u16 + 2;
+    let width = width as u16 + 2;
+    if above.height < height || above.width < width {
+        return;
+    }
+    let area = Rect { x: above.x + above.width - width, y: above.y + above.height - height, width, height };
+    f.render_widget(Clear, area);
+    let body = Rect { y: area.y + 1, height: area.height - 2, ..area };
+    f.render_widget(Paragraph::new("").style(Style::new().bg(UI_FAINT)), area);
+    f.render_widget(Paragraph::new(lines).style(Style::new().bg(UI_FAINT)), body);
 }
 
 fn track_text(track: Option<(usize, usize)>) -> String {

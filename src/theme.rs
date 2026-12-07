@@ -20,7 +20,6 @@ pub const GREEN: Color = hex(0x879A39);
 pub const YELLOW: Color = hex(0xD0A215);
 pub const RED: Color = hex(0xD14D41);
 pub const ORANGE: Color = hex(0xDA702C);
-pub const ORANGE_DARK: Color = hex(0xBC5215);
 pub const ADD_BG: Color = hex(0x1A1E0C);
 pub const DEL_BG: Color = hex(0x261312);
 pub const ADD_WORD_BG: Color = hex(0x252D09);
