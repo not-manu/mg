@@ -1,3 +1,361 @@
-fn main() {
-    println!("Hello, world!");
+mod diff;
+mod git;
+mod theme;
+mod tree;
+
+use std::collections::HashSet;
+
+use anyhow::Result;
+use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::execute;
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::Paragraph;
+
+use diff::{DiffLine, LineKind};
+use git::{Change, Repo};
+use theme::*;
+use tree::Row;
+
+#[derive(PartialEq)]
+enum Focus {
+    Tree,
+    Diff,
+}
+
+struct App {
+    repo: Repo,
+    name: String,
+    branch: String,
+    changes: Vec<Change>,
+    collapsed: HashSet<String>,
+    rows: Vec<Row>,
+    sel: usize,
+    focus: Focus,
+    diff: Vec<DiffLine>,
+    scroll: usize,
+    page: usize,
+    pending_g: bool,
+    error: Option<String>,
+    quit: bool,
+}
+
+impl App {
+    fn new() -> Result<Self> {
+        let repo = Repo::discover()?;
+        let mut app = App {
+            name: repo.name(),
+            branch: repo.branch(),
+            repo,
+            changes: Vec::new(),
+            collapsed: HashSet::new(),
+            rows: Vec::new(),
+            sel: 0,
+            focus: Focus::Tree,
+            diff: Vec::new(),
+            scroll: 0,
+            page: 20,
+            pending_g: false,
+            error: None,
+            quit: false,
+        };
+        app.refresh();
+        Ok(app)
+    }
+
+    fn refresh(&mut self) {
+        let selected = self.rows.get(self.sel).map(|r| r.path.clone());
+        self.branch = self.repo.branch();
+        match self.repo.status() {
+            Ok(changes) => self.changes = changes,
+            Err(e) => self.error = Some(e.to_string()),
+        }
+        self.rebuild(selected);
+    }
+
+    fn rebuild(&mut self, selected: Option<String>) {
+        self.rows = tree::rows(&self.changes, &self.collapsed);
+        if let Some(path) = selected {
+            if let Some(i) = self.rows.iter().position(|r| r.path == path) {
+                self.sel = i;
+            }
+        }
+        self.sel = self.sel.min(self.rows.len().saturating_sub(1));
+        self.load_diff();
+    }
+
+    fn load_diff(&mut self) {
+        self.diff.clear();
+        self.scroll = 0;
+        let Some(change) = self.rows.get(self.sel).and_then(|r| r.change).map(|i| self.changes[i].clone()) else {
+            return;
+        };
+        let empty = Vec::new;
+        if change.staged.is_some() {
+            self.diff.push(DiffLine::plain(LineKind::Title, "staged"));
+            let old = self.repo.head_blob(&change.path).unwrap_or_else(empty);
+            let new = self.repo.index_blob(&change.path).unwrap_or_else(empty);
+            diff::lines(&old, &new, &mut self.diff);
+        }
+        if change.unstaged.is_some() {
+            if !self.diff.is_empty() {
+                self.diff.push(DiffLine::plain(LineKind::Info, ""));
+            }
+            self.diff.push(DiffLine::plain(LineKind::Title, "unstaged"));
+            let old = self.repo.index_blob(&change.path).unwrap_or_else(empty);
+            let new = self.repo.worktree_blob(&change.path).unwrap_or_else(empty);
+            diff::lines(&old, &new, &mut self.diff);
+        }
+    }
+
+    fn select(&mut self, i: usize) {
+        let i = i.min(self.rows.len().saturating_sub(1));
+        if i != self.sel {
+            self.sel = i;
+            self.load_diff();
+        }
+    }
+
+    fn move_by(&mut self, delta: isize) {
+        match self.focus {
+            Focus::Tree => self.select(self.sel.saturating_add_signed(delta)),
+            Focus::Diff => self.scroll_by(delta),
+        }
+    }
+
+    fn scroll_by(&mut self, delta: isize) {
+        let max = self.diff.len().saturating_sub(1);
+        self.scroll = self.scroll.saturating_add_signed(delta).min(max);
+    }
+
+    fn jump(&mut self, end: bool) {
+        match self.focus {
+            Focus::Tree => self.select(if end { usize::MAX } else { 0 }),
+            Focus::Diff => self.scroll = if end { self.diff.len().saturating_sub(self.page) } else { 0 },
+        }
+    }
+
+    fn set_expanded(&mut self, expanded: bool) {
+        let Some(row) = self.rows.get(self.sel) else { return };
+        if row.is_dir() && row.expanded != expanded {
+            let path = row.path.clone();
+            if expanded {
+                self.collapsed.remove(&path);
+            } else {
+                self.collapsed.insert(path.clone());
+            }
+            self.rebuild(Some(path));
+        } else if !expanded {
+            let depth = row.depth;
+            if depth > 0 {
+                let parent = self.rows[..self.sel].iter().rposition(|r| r.depth < depth);
+                if let Some(p) = parent {
+                    self.select(p);
+                }
+            }
+        } else if !row.is_dir() {
+            self.focus = Focus::Diff;
+        }
+    }
+
+    fn toggle_stage(&mut self, all: bool) {
+        let prefix = match self.rows.get(self.sel) {
+            _ if all => String::new(),
+            Some(row) if row.is_dir() => format!("{}/", row.path),
+            Some(row) => row.path.clone(),
+            None => return,
+        };
+        let is_dir = prefix.is_empty() || prefix.ends_with('/');
+        let targets: Vec<&Change> = self
+            .changes
+            .iter()
+            .filter(|c| if is_dir { c.path.starts_with(&prefix) } else { c.path == prefix })
+            .collect();
+        let unstaged: Vec<&str> = targets.iter().filter(|c| c.unstaged.is_some()).map(|c| c.path.as_str()).collect();
+        let result = if !unstaged.is_empty() {
+            self.repo.stage(&unstaged)
+        } else {
+            let staged: Vec<&str> = targets.iter().map(|c| c.path.as_str()).collect();
+            self.repo.unstage(&staged)
+        };
+        if let Err(e) = result {
+            self.error = Some(e.to_string());
+        }
+        self.refresh();
+    }
+
+    fn key(&mut self, key: KeyEvent) {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let half = (self.page / 2).max(1) as isize;
+        let g = std::mem::take(&mut self.pending_g);
+        self.error = None;
+        match key.code {
+            KeyCode::Char('c') if ctrl => self.quit = true,
+            KeyCode::Char('d') if ctrl => self.move_by(half),
+            KeyCode::Char('u') if ctrl => self.move_by(-half),
+            KeyCode::Char('e') if ctrl => self.scroll_by(1),
+            KeyCode::Char('y') if ctrl => self.scroll_by(-1),
+            KeyCode::Char('q') => self.quit = true,
+            KeyCode::Char('j') | KeyCode::Down => self.move_by(1),
+            KeyCode::Char('k') | KeyCode::Up => self.move_by(-1),
+            KeyCode::Char('J') => self.scroll_by(1),
+            KeyCode::Char('K') => self.scroll_by(-1),
+            KeyCode::Char('g') if g => self.jump(false),
+            KeyCode::Char('g') => self.pending_g = true,
+            KeyCode::Char('G') => self.jump(true),
+            KeyCode::Char('h') | KeyCode::Left if self.focus == Focus::Diff => self.focus = Focus::Tree,
+            KeyCode::Esc => self.focus = Focus::Tree,
+            KeyCode::Char('h') | KeyCode::Left => self.set_expanded(false),
+            KeyCode::Char('l') | KeyCode::Right | KeyCode::Enter => self.set_expanded(true),
+            KeyCode::Tab => {
+                self.focus = if self.focus == Focus::Tree { Focus::Diff } else { Focus::Tree }
+            }
+            KeyCode::Char(' ') => self.toggle_stage(false),
+            KeyCode::Char('a') => self.toggle_stage(true),
+            KeyCode::Char('r') => self.refresh(),
+            _ => {}
+        }
+    }
+}
+
+fn main() -> Result<()> {
+    let mut app = App::new()?;
+    let mut terminal = ratatui::init();
+    execute!(std::io::stdout(), event::EnableFocusChange)?;
+    let result = run(&mut terminal, &mut app);
+    execute!(std::io::stdout(), event::DisableFocusChange)?;
+    ratatui::restore();
+    result
+}
+
+fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> Result<()> {
+    while !app.quit {
+        terminal.draw(|f| draw(f, app))?;
+        match event::read()? {
+            Event::Key(key) if key.kind != KeyEventKind::Release => app.key(key),
+            Event::FocusGained => app.refresh(),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn draw(f: &mut Frame, app: &mut App) {
+    let [main, status] = Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(f.area());
+    let widest = app.rows.iter().map(|r| row_width(r)).max().unwrap_or(0) as u16;
+    let tree_width = (widest + 4).clamp(24, (main.width * 2 / 5).max(24));
+    let [tree, _, diff] =
+        Layout::horizontal([Constraint::Length(tree_width), Constraint::Length(2), Constraint::Fill(1)]).areas(main);
+    app.page = diff.height as usize;
+    draw_tree(f, app, tree);
+    draw_diff(f, app, diff);
+    draw_status(f, app, status);
+}
+
+fn row_width(row: &Row) -> usize {
+    row.depth * 2 + 4 + row.name.chars().count() + 3
+}
+
+fn draw_tree(f: &mut Frame, app: &App, area: Rect) {
+    let area = Rect { y: area.y + 1, height: area.height.saturating_sub(1), ..area };
+    if app.rows.is_empty() {
+        f.render_widget(Paragraph::new(Line::styled("  clean", Style::new().fg(TX3))), area);
+        return;
+    }
+    let height = area.height as usize;
+    let top = app.sel.saturating_sub(height.saturating_sub(1).min(height / 2)).min(app.rows.len().saturating_sub(height));
+    let top = if app.sel < height { 0 } else { top };
+    let cursor = if app.focus == Focus::Tree { UI } else { UI_FAINT };
+    let lines: Vec<Line> = app.rows[top..]
+        .iter()
+        .take(height)
+        .enumerate()
+        .map(|(i, row)| {
+            let line = tree_line(row, &app.changes, area.width as usize);
+            if top + i == app.sel { line.style(Style::new().bg(cursor)) } else { line }
+        })
+        .collect();
+    f.render_widget(Paragraph::new(lines), area);
+}
+
+fn tree_line<'a>(row: &'a Row, changes: &[Change], width: usize) -> Line<'a> {
+    let mut spans = vec![Span::raw("  ")];
+    for level in 0..row.depth {
+        spans.push(if level == 0 { Span::raw("  ") } else { Span::styled("│ ", Style::new().fg(UI)) });
+    }
+    match row.change {
+        None => {
+            let (marker, marker_fg) = if row.expanded { ("- ", BLUE) } else { ("+ ", GREY) };
+            let style = if row.expanded { Style::new().fg(BLUE).add_modifier(Modifier::BOLD) } else { Style::new().fg(BLUE) };
+            spans.push(Span::styled(marker, Style::new().fg(marker_fg)));
+            spans.push(Span::styled(row.name.as_str(), style));
+        }
+        Some(i) => {
+            let change = &changes[i];
+            let fg = match (change.staged, change.unstaged) {
+                (_, Some(k)) => theme::kind(k),
+                (Some(k), None) => theme::kind(k),
+                (None, None) => TX,
+            };
+            spans.push(Span::raw("  "));
+            match theme::ext_span(&row.name) {
+                Some((start, ext_fg)) => {
+                    spans.push(Span::styled(&row.name[..start], Style::new().fg(fg)));
+                    spans.push(Span::styled(&row.name[start..], Style::new().fg(ext_fg)));
+                }
+                None => spans.push(Span::styled(row.name.as_str(), Style::new().fg(fg))),
+            }
+            let used: usize = spans.iter().map(|s| s.width()).sum();
+            let pad = width.saturating_sub(used + 3);
+            spans.push(Span::raw(" ".repeat(pad)));
+            let x = change.staged.map_or(' ', |k| k.letter());
+            let y = change.unstaged.map_or(' ', |k| k.letter());
+            spans.push(Span::styled(x.to_string(), Style::new().fg(GREEN)));
+            spans.push(Span::styled(y.to_string(), Style::new().fg(change.unstaged.map_or(TX3, theme::kind))));
+        }
+    }
+    Line::from(spans)
+}
+
+fn draw_diff(f: &mut Frame, app: &App, area: Rect) {
+    let title = app.rows.get(app.sel).map(|r| r.path.as_str()).unwrap_or_default();
+    f.render_widget(Paragraph::new(Line::styled(title, Style::new().fg(TX3))), Rect { height: 1, ..area });
+    let area = Rect { y: area.y + 1, height: area.height.saturating_sub(1), ..area };
+    let num = |n: Option<u32>| n.map_or("    ".to_string(), |n| format!("{n:>4}"));
+    let lines: Vec<Line> = app.diff[app.scroll.min(app.diff.len())..]
+        .iter()
+        .take(area.height as usize)
+        .map(|l| match l.kind {
+            LineKind::Title => Line::styled(l.text.as_str(), Style::new().fg(TX2).add_modifier(Modifier::BOLD)),
+            LineKind::Info => Line::styled(l.text.as_str(), Style::new().fg(TX3)),
+            LineKind::Hunk => Line::styled(l.text.as_str(), Style::new().fg(TX2)),
+            LineKind::Context | LineKind::Add | LineKind::Del => {
+                let (sign, fg, bg) = match l.kind {
+                    LineKind::Add => ("+", GREEN, ADD_BG),
+                    LineKind::Del => ("-", RED, DEL_BG),
+                    _ => (" ", TX, Color::Reset),
+                };
+                Line::from(vec![
+                    Span::styled(format!("{} {} ", num(l.old), num(l.new)), Style::new().fg(TX3)),
+                    Span::styled(sign, Style::new().fg(fg)),
+                    Span::styled(l.text.as_str(), Style::new().fg(if l.kind == LineKind::Context { TX } else { fg })),
+                ])
+                .style(Style::new().bg(bg))
+            }
+        })
+        .collect();
+    f.render_widget(Paragraph::new(lines), area);
+}
+
+fn draw_status(f: &mut Frame, app: &App, area: Rect) {
+    let right = format!("{}@{} ", app.name, app.branch);
+    let left = match &app.error {
+        Some(e) => Span::styled(format!(" {e}"), Style::new().fg(RED)),
+        None => Span::styled(" space stage  a all  tab diff  q quit", Style::new().fg(TX3)),
+    };
+    let [l, r] = Layout::horizontal([Constraint::Fill(1), Constraint::Length(right.len() as u16)]).areas(area);
+    f.render_widget(Paragraph::new(Line::from(left)), l);
+    f.render_widget(Paragraph::new(Line::styled(right, Style::new().fg(TX3))), r);
 }
