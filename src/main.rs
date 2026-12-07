@@ -19,6 +19,8 @@ use git::{Change, Kind, Repo};
 use theme::*;
 use tree::Row;
 
+const MAX_DIFF_LINES: usize = 5000;
+
 #[derive(PartialEq)]
 enum Focus {
     Tree,
@@ -89,24 +91,49 @@ impl App {
     fn load_diff(&mut self) {
         self.diff.clear();
         self.scroll = 0;
-        let Some(change) = self.rows.get(self.sel).and_then(|r| r.change).map(|i| self.changes[i].clone()) else {
-            return;
+        let Some(row) = self.rows.get(self.sel) else { return };
+        let files: Vec<usize> = match row.change {
+            Some(i) => vec![i],
+            None => {
+                let prefix = format!("{}/", row.path);
+                tree::rows(&self.changes, &HashSet::new())
+                    .into_iter()
+                    .filter_map(|r| r.change)
+                    .filter(|&i| self.changes[i].path.starts_with(&prefix))
+                    .collect()
+            }
         };
-        let empty = Vec::new;
-        if change.staged.is_some() {
-            self.diff.push(DiffLine::plain(LineKind::Title, "staged"));
-            let old = self.repo.head_blob(&change.path).unwrap_or_else(empty);
-            let new = self.repo.index_blob(&change.path).unwrap_or_else(empty);
-            diff::lines(&old, &new, &mut self.diff);
-        }
-        if change.unstaged.is_some() {
+        let headers = row.is_dir();
+        for staged in [true, false] {
+            let section: Vec<&Change> = files
+                .iter()
+                .map(|&i| &self.changes[i])
+                .filter(|c| if staged { c.staged.is_some() } else { c.unstaged.is_some() })
+                .collect();
+            if section.is_empty() {
+                continue;
+            }
             if !self.diff.is_empty() {
                 self.diff.push(DiffLine::plain(LineKind::Info, ""));
             }
-            self.diff.push(DiffLine::plain(LineKind::Title, "unstaged"));
-            let old = self.repo.index_blob(&change.path).unwrap_or_else(empty);
-            let new = self.repo.worktree_blob(&change.path).unwrap_or_else(empty);
-            diff::lines(&old, &new, &mut self.diff);
+            self.diff.push(DiffLine::plain(LineKind::Title, if staged { "staged changes" } else { "unstaged changes" }));
+            for (n, change) in section.iter().enumerate() {
+                if self.diff.len() > MAX_DIFF_LINES {
+                    let more = section.len() - n;
+                    self.diff.push(DiffLine::plain(LineKind::Info, format!("... {more} more files")));
+                    break;
+                }
+                if headers {
+                    self.diff.push(DiffLine::plain(LineKind::Info, ""));
+                    self.diff.push(DiffLine::plain(LineKind::File, change.path.as_str()));
+                }
+                let (old, new) = if staged {
+                    (self.repo.head_blob(&change.path), self.repo.index_blob(&change.path))
+                } else {
+                    (self.repo.index_blob(&change.path), self.repo.worktree_blob(&change.path))
+                };
+                diff::lines(&old.unwrap_or_default(), &new.unwrap_or_default(), &mut self.diff);
+            }
         }
     }
 
@@ -347,7 +374,7 @@ fn draw_diff(f: &mut Frame, app: &App, area: Rect) {
         .take(area.height as usize)
         .map(|l| match l.kind {
             LineKind::Title => Line::styled(l.text.as_str(), Style::new().fg(TX2).add_modifier(Modifier::BOLD)),
-            LineKind::Info => Line::styled(l.text.as_str(), Style::new().fg(TX2)),
+            LineKind::File | LineKind::Info =>Line::styled(l.text.as_str(), Style::new().fg(TX2)),
             LineKind::Hunk => Line::styled(l.text.as_str(), Style::new().fg(TX2)),
             LineKind::Context | LineKind::Add | LineKind::Del => {
                 let (sign, fg, bg) = match l.kind {
