@@ -257,39 +257,30 @@ impl App {
             }
             (View::Log, None) => {
                 let Some(commit) = self.log.selected() else { return };
+                let meta = format!("{}\u{1f}{}  ·  {}", commit.author, date(commit.time, commit.offset), ago(commit.time));
+                let mut lines = commit.message.lines();
                 let mut header = vec![
-                    DiffLine::plain(LineKind::Title, format!("commit {}", commit.id)),
-                    DiffLine::plain(LineKind::Info, format!("Author: {} <{}>", commit.author, commit.email)),
-                    DiffLine::plain(LineKind::Info, format!("Date:   {}  ({})", date(commit.time, commit.offset), ago(commit.time))),
+                    DiffLine::plain(LineKind::Meta, meta),
                     DiffLine::plain(LineKind::Info, ""),
+                    DiffLine::plain(LineKind::Subject, format!("  {}", lines.next().unwrap_or_default())),
                 ];
-                header.extend(commit.message.lines().map(|l| DiffLine::plain(LineKind::Message, format!("    {l}"))));
+                header.extend(lines.map(|l| DiffLine::plain(LineKind::Message, format!("  {l}"))));
                 self.diff.extend(header);
                 let start = self.diff.len();
                 let changes = self.commit_changes();
                 let stats = self.push_section(None, changes, Source::Commit, true);
                 let (adds, dels) = stats.iter().fold((0, 0), |(a, d), s| (a + s.1, d + s.2));
-                let mut block = vec![DiffLine::plain(LineKind::Info, "")];
                 let width = stats.iter().map(|s| s.0.chars().count()).max().unwrap_or(0);
-                let most = stats.iter().map(|s| s.1 + s.2).max().unwrap_or(0).max(1);
-                let digits = most.to_string().len();
-                let scale = |n: u32| if most <= 40 { n } else { (n * 40).div_ceil(most) };
-                block.extend(stats.iter().map(|(label, a, d)| DiffLine {
-                    old: Some(scale(*a)),
-                    new: Some(scale(*d)),
-                    ..DiffLine::plain(LineKind::Stat, format!(" {label:<width$} | {:>digits$} ", a + d))
-                }));
-                let files = stats.len();
-                let plural = |n: u32, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
-                block.push(DiffLine::plain(
-                    LineKind::Info,
-                    format!(
-                        "{}, {}(+), {}(-)",
-                        plural(files as u32, "file changed", "files changed"),
-                        plural(adds, "insertion", "insertions"),
-                        plural(dels, "deletion", "deletions")
-                    ),
-                ));
+                let stat = |label: String, a: u32, d: u32, file: usize| DiffLine {
+                    old: Some(a),
+                    new: Some(d),
+                    file,
+                    ..DiffLine::plain(LineKind::Stat, format!("  {label:<width$}"))
+                };
+                let mut block = vec![DiffLine::plain(LineKind::Info, "")];
+                block.extend(stats.iter().map(|(label, a, d)| stat(label.clone(), *a, *d, 0)));
+                let files = if stats.len() == 1 { "1 file".to_string() } else { format!("{} files", stats.len()) };
+                block.push(stat(files, adds, dels, usize::MAX));
                 self.diff.splice(start..start, block);
             }
         }
@@ -646,14 +637,10 @@ pub fn date(time: i64, offset: i32) -> String {
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i64::from(month <= 2);
     const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    let sign = if offset < 0 { '-' } else { '+' };
-    let off = offset.unsigned_abs() / 60;
     format!(
-        "{} {day} {year} {:02}:{:02}  {sign}{:02}{:02}",
+        "{} {day} {year} {:02}:{:02}",
         MONTHS[month as usize - 1],
         secs / 3600,
-        secs % 3600 / 60,
-        off / 60,
-        off % 60
+        secs % 3600 / 60
     )
 }

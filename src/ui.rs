@@ -248,6 +248,7 @@ fn draw_diff(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(Paragraph::new(Line::styled(title, Style::new().fg(TX2))), Rect { height: 1, ..area });
     let area = Rect { y: area.y + 1, height: area.height.saturating_sub(1), ..area };
     let num = |n: Option<u32>| n.map_or("    ".to_string(), |n| format!("{n:>4}"));
+    let stats = StatWidths::of(&app.diff);
     let lines: Vec<Line> = app.diff[app.scroll.min(app.diff.len())..]
         .iter()
         .take(area.height as usize)
@@ -262,11 +263,41 @@ fn draw_diff(f: &mut Frame, app: &App, area: Rect) {
                 }
                 Line::from(spans)
             }
-            LineKind::Stat => Line::from(vec![
-                Span::styled(l.text.as_str(), Style::new().fg(TX)),
-                Span::styled("+".repeat(l.old.unwrap_or(0) as usize), Style::new().fg(GREEN)),
-                Span::styled("-".repeat(l.new.unwrap_or(0) as usize), Style::new().fg(RED)),
-            ]),
+            LineKind::Meta => {
+                let (author, when) = l.text.split_once('\u{1f}').unwrap_or((&l.text, ""));
+                let (short, hash) = app.log.selected().map_or(("", TX2), |c| {
+                    (c.short.as_str(), match c.sync {
+                        Sync::Unpushed => RED,
+                        Sync::Pushed => YELLOW,
+                        Sync::Merged => GREEN,
+                    })
+                });
+                Line::from(vec![
+                    Span::styled(format!("  {short}"), Style::new().fg(hash)),
+                    Span::styled(format!("  {author}"), Style::new().fg(theme::author_color(author))),
+                    Span::styled(format!("  {when}"), Style::new().fg(TX2)),
+                ])
+            }
+            LineKind::Subject => Line::styled(l.text.as_str(), Style::new().fg(TX).add_modifier(Modifier::BOLD)),
+            LineKind::Stat => {
+                let (a, d) = (l.old.unwrap_or(0), l.new.unwrap_or(0));
+                let total = l.file == usize::MAX;
+                let mut spans = vec![
+                    Span::styled(l.text.as_str(), Style::new().fg(if total { TX2 } else { TX })),
+                    Span::styled(format!("  {:>w$}", format!("+{a}"), w = stats.add_width), Style::new().fg(GREEN)),
+                    Span::styled(format!(" {:<w$}", format!("-{d}"), w = stats.del_width), Style::new().fg(RED)),
+                ];
+                if !total {
+                    let used = l.text.chars().count() + 3 + stats.add_width + stats.del_width + 2;
+                    let room = (area.width as usize).saturating_sub(used + 2).max(1) as u32;
+                    let room = room.min(60);
+                    let scale = |n: u32| (n * room).div_ceil(stats.most);
+                    spans.push(Span::raw("  "));
+                    spans.push(Span::styled("━".repeat(scale(a) as usize), Style::new().fg(GREEN)));
+                    spans.push(Span::styled("━".repeat(scale(d) as usize), Style::new().fg(RED)));
+                }
+                Line::from(spans)
+            }
             LineKind::Info | LineKind::Hunk => Line::styled(l.text.as_str(), Style::new().fg(TX2)),
             LineKind::Context | LineKind::Add | LineKind::Del => {
                 let (sign, fg, bg, word_bg) = match l.kind {
@@ -425,4 +456,26 @@ fn spinner() -> char {
     const FRAMES: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
     let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
     FRAMES[(ms / 80) as usize % FRAMES.len()]
+}
+
+struct StatWidths {
+    add_width: usize,
+    del_width: usize,
+    most: u32,
+}
+
+impl StatWidths {
+    fn of(lines: &[crate::diff::DiffLine]) -> Self {
+        let stats: Vec<(u32, u32)> = lines
+            .iter()
+            .take_while(|l| l.kind != LineKind::File)
+            .filter(|l| l.kind == LineKind::Stat)
+            .map(|l| (l.old.unwrap_or(0), l.new.unwrap_or(0)))
+            .collect();
+        StatWidths {
+            add_width: stats.iter().map(|s| s.0.to_string().len() + 1).max().unwrap_or(0),
+            del_width: stats.iter().map(|s| s.1.to_string().len() + 1).max().unwrap_or(0),
+            most: stats.iter().filter(|s| s.0 + s.1 > 0).map(|s| s.0 + s.1).max().unwrap_or(1).max(1),
+        }
+    }
 }
