@@ -2,7 +2,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::Style;
 
 use crate::diff::{self, DiffLine, LineKind};
-use crate::git::{Branch, Change, Commit, Repo};
+use crate::git::{Branch, Change, Commit, Push, Repo};
 use crate::highlight::{self, Lang};
 use crate::popup::{Action, Item, Outcome, Popup};
 use crate::tree::{Nav, TreeView};
@@ -73,6 +73,7 @@ pub struct App {
     pending_g: bool,
     pub error: Option<String>,
     pub popup: Option<Popup>,
+    pub pushing: Option<String>,
     pub job: Option<(&'static str, std::thread::JoinHandle<anyhow::Result<()>>)>,
     pub quit: bool,
 }
@@ -99,6 +100,7 @@ impl App {
             error: None,
             popup: None,
             job: None,
+            pushing: None,
             quit: false,
         };
         app.refresh();
@@ -106,6 +108,7 @@ impl App {
     }
 
     pub fn refresh(&mut self) {
+        self.check_push();
         self.branch = self.repo.branch();
         match self.repo.status() {
             Ok(changes) => self.status.set_changes(changes),
@@ -469,7 +472,27 @@ impl App {
         }
     }
 
+    fn push(&mut self) {
+        match self.repo.push() {
+            Ok(()) => self.pushing = Some(self.branch.clone()),
+            Err(e) => self.error = Some(e.to_string()),
+        }
+    }
+
+    fn check_push(&mut self) -> bool {
+        let was = self.pushing.take();
+        match self.repo.push_state() {
+            Push::Running(branch) => self.pushing = Some(branch),
+            Push::Failed(e) => self.error = Some(format!("push failed: {e}")),
+            Push::Idle => {}
+        }
+        was.is_some() && self.pushing.is_none()
+    }
+
     pub fn poll_job(&mut self) {
+        if self.pushing.is_some() && self.check_push() {
+            self.refresh();
+        }
         if !self.job.as_ref().is_some_and(|(_, handle)| handle.is_finished()) {
             return;
         }
@@ -519,7 +542,7 @@ impl App {
             KeyCode::Char(' ') => self.toggle_stage(false),
             KeyCode::Char('a') => self.toggle_stage(true),
             KeyCode::Char('r') => self.refresh(),
-            KeyCode::Char('P') => self.start_job("pushing", Repo::push),
+            KeyCode::Char('P') => self.push(),
             KeyCode::Char('p') => self.start_job("pulling", Repo::pull),
             _ => {}
         }

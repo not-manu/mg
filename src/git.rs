@@ -57,6 +57,13 @@ pub struct Branch {
     pub current: bool,
     pub id: gix::ObjectId,
     pub time: i64,
+    pub track: Option<(usize, usize)>,
+}
+
+pub enum Push {
+    Idle,
+    Running(String),
+    Failed(String),
 }
 
 pub struct Commit {
@@ -186,12 +193,74 @@ impl Repo {
         run_git(&self.workdir(), args)
     }
 
-    pub fn push(&self) -> std::thread::JoinHandle<Result<()>> {
-        let dir = self.workdir();
-        std::thread::spawn(move || match run_git(&dir, &["rev-parse", "--abbrev-ref", "@{u}"]) {
-            Ok(()) => run_git(&dir, &["push", "--quiet"]),
-            Err(_) => run_git(&dir, &["push", "--quiet", "--set-upstream", "origin", "HEAD"]),
-        })
+    fn push_dir(&self) -> PathBuf {
+        self.repo.git_dir().join("mg-push")
+    }
+
+    pub fn push(&self) -> Result<()> {
+        use std::os::unix::process::CommandExt;
+        if matches!(self.push_state(), Push::Running(_)) {
+            anyhow::bail!("already pushing");
+        }
+        let dir = self.push_dir();
+        std::fs::create_dir_all(&dir)?;
+        for name in ["exit", "reported", "pid"] {
+            let _ = std::fs::remove_file(dir.join(name));
+        }
+        std::fs::write(dir.join("branch"), self.branch())?;
+        let log = std::fs::File::create(dir.join("log"))?;
+        let script = "trap '' HUP
+if git rev-parse --abbrev-ref @{u} >/dev/null 2>&1; then git push --quiet; else git push --quiet --set-upstream origin HEAD; fi
+echo $? > \"$1/exit.tmp\" && mv \"$1/exit.tmp\" \"$1/exit\"
+";
+        let mut command = std::process::Command::new("sh");
+        command
+            .args(["-c", script, "sh"])
+            .arg(&dir)
+            .current_dir(self.workdir())
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("LC_ALL", "C")
+            .stdin(std::process::Stdio::null())
+            .stdout(log.try_clone()?)
+            .stderr(log);
+        unsafe {
+            command.pre_exec(|| {
+                libc::setsid();
+                Ok(())
+            });
+        }
+        let child = command.spawn()?;
+        std::fs::write(dir.join("pid"), child.id().to_string())?;
+        std::thread::spawn(move || {
+            let mut child = child;
+            child.wait()
+        });
+        Ok(())
+    }
+
+    pub fn push_state(&self) -> Push {
+        let dir = self.push_dir();
+        let read = |name: &str| std::fs::read_to_string(dir.join(name)).ok();
+        let Some(exit) = read("exit") else {
+            let alive = read("pid")
+                .and_then(|p| p.trim().parse::<i32>().ok())
+                .is_some_and(|pid| unsafe { libc::kill(pid, 0) } == 0);
+            return if alive { Push::Running(read("branch").unwrap_or_default()) } else { Push::Idle };
+        };
+        let reported = std::fs::OpenOptions::new().write(true).create_new(true).open(dir.join("reported"));
+        if exit.trim() == "0" || reported.is_err() {
+            return Push::Idle;
+        }
+        Push::Failed(git_error(&read("log").unwrap_or_default()))
+    }
+
+    fn track(&self, name: &gix::refs::FullNameRef, id: gix::ObjectId) -> Option<(usize, usize)> {
+        let upstream = self.repo.branch_remote_tracking_ref_name(name, gix::remote::Direction::Fetch)?.ok()?;
+        let upstream = self.repo.find_reference(upstream.as_ref()).ok()?.into_fully_peeled_id().ok()?.detach();
+        let count = |from: gix::ObjectId, hide: gix::ObjectId| {
+            self.repo.rev_walk([from]).with_hidden([hide]).all().map_or(0, |walk| walk.count())
+        };
+        Some((count(id, upstream), count(upstream, id)))
     }
 
     pub fn pull(&self) -> std::thread::JoinHandle<Result<()>> {
@@ -245,7 +314,8 @@ impl Repo {
             let name = reference.name().shorten().to_string();
             let Ok(commit) = reference.peel_to_commit() else { continue };
             let time = commit.time().map_or(0, |t| t.seconds);
-            out.push(Branch { current: current.as_deref() == Some(name.as_str()), name, id: commit.id, time });
+            let track = self.track(reference.name(), commit.id);
+            out.push(Branch { current: current.as_deref() == Some(name.as_str()), name, id: commit.id, time, track });
         }
         out.sort_by(|a, b| b.current.cmp(&a.current).then(b.time.cmp(&a.time)));
         Ok(out)
@@ -396,14 +466,17 @@ fn run_git(dir: &std::path::Path, args: &[&str]) -> Result<()> {
         .stdin(std::process::Stdio::null())
         .output()?;
     if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        let mut lines = err.lines().map(str::trim).filter(|l| !l.is_empty());
-        let err = lines
-            .clone()
-            .find(|l| l.starts_with("error:") || l.starts_with("fatal:") || l.starts_with("! "))
-            .or_else(|| lines.next_back())
-            .unwrap_or("git failed");
-        anyhow::bail!("{}", err.trim());
+        anyhow::bail!("{}", git_error(&String::from_utf8_lossy(&out.stderr)));
     }
     Ok(())
+}
+
+fn git_error(stderr: &str) -> String {
+    let mut lines = stderr.lines().map(str::trim).filter(|l| !l.is_empty());
+    lines
+        .clone()
+        .find(|l| l.starts_with("error:") || l.starts_with("fatal:") || l.starts_with("! "))
+        .or_else(|| lines.next_back())
+        .unwrap_or("git failed")
+        .to_string()
 }

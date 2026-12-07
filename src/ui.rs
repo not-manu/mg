@@ -74,13 +74,15 @@ fn draw_branches(f: &mut Frame, app: &App, cursor: Color, area: Rect) {
         .take(height)
         .enumerate()
         .map(|(i, b)| {
-            let time = ago(b.time);
-            let room = width.saturating_sub(4 + time.len() + 2);
+            let time = if app.pushing.as_deref() == Some(b.name.as_str()) { "pushing".to_string() } else { ago(b.time) };
+            let track = track_text(b.track);
+            let room = width.saturating_sub(4 + track.len() + time.len() + 2);
             let name: String = b.name.chars().take(room).collect();
             let pad = room.saturating_sub(name.chars().count());
             let line = Line::from(vec![
                 Span::styled(if b.current { "  * " } else { "    " }, Style::new().fg(BLUE)),
                 Span::styled(name, Style::new().fg(if b.current { BLUE } else { TX })),
+                Span::styled(track, Style::new().fg(TX2)),
                 Span::raw(" ".repeat(pad + 1)),
                 Span::styled(time, Style::new().fg(TX2)),
             ]);
@@ -339,7 +341,9 @@ pub fn draw_popup(f: &mut Frame, popup: &Popup, error: Option<&str>, screen: Rec
 }
 
 fn draw_hints(f: &mut Frame, app: &App, area: Rect) {
-    let right = format!("{}@{} ", app.name, app.branch);
+    let track = app.branches.iter().find(|b| b.current).map_or(String::new(), |b| track_text(b.track));
+    let pushing = if app.pushing.is_some() { " pushing" } else { "" };
+    let right = format!("{}@{}{track}{pushing} ", app.name, app.branch);
     let hints: &[(&str, &str)] = match (app.view, app.log.open.is_some()) {
         (View::Status, _) => &[("space", "stage"), ("a", "all"), ("c", "commit"), ("d", "discard"), ("p", "pull"), ("P", "push"), ("tab", "panel"), ("0", "diff"), ("q", "quit")],
         (View::Branches, _) => &[("space", "checkout"), ("tab", "panel"), ("0", "diff"), ("q", "quit")],
@@ -354,4 +358,16 @@ fn draw_hints(f: &mut Frame, app: &App, area: Rect) {
     let [l, r] = Layout::horizontal([Constraint::Fill(1), Constraint::Length(right.len() as u16)]).areas(area);
     f.render_widget(Paragraph::new(left), l);
     f.render_widget(Paragraph::new(Line::styled(right, Style::new().fg(TX2))), r);
+}
+
+fn track_text(track: Option<(usize, usize)>) -> String {
+    let Some((ahead, behind)) = track else { return String::new() };
+    let mut out = String::new();
+    if ahead > 0 {
+        out += &format!(" ^{ahead}");
+    }
+    if behind > 0 {
+        out += &format!(" v{behind}");
+    }
+    out
 }

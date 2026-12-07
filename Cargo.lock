@@ -1526,6 +1526,7 @@ dependencies = [
  "crossterm",
  "gix",
  "imara-diff",
+ "libc",
  "ratatui",
  "tree-sitter",
  "tree-sitter-bash",
