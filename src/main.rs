@@ -15,7 +15,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use diff::{DiffLine, LineKind};
-use git::{Change, Repo};
+use git::{Change, Kind, Repo};
 use theme::*;
 use tree::Row;
 
@@ -291,31 +291,50 @@ fn tree_line<'a>(row: &'a Row, changes: &[Change], width: usize) -> Line<'a> {
     }
     match row.change {
         None => {
+            let prefix = format!("{}/", row.path);
+            let staged = stage_color(changes.iter().filter(|c| c.path.starts_with(&prefix)));
             let (marker, marker_fg) = if row.expanded { ("- ", BLUE) } else { ("+ ", GREY) };
-            let style = if row.expanded { Style::new().fg(BLUE).add_modifier(Modifier::BOLD) } else { Style::new().fg(BLUE) };
-            spans.push(Span::styled(marker, Style::new().fg(marker_fg)));
-            spans.push(Span::styled(row.name.as_str(), style));
+            let name = Style::new().fg(staged.unwrap_or(BLUE));
+            let name = if row.expanded { name.add_modifier(Modifier::BOLD) } else { name };
+            spans.push(Span::styled(marker, Style::new().fg(staged.unwrap_or(marker_fg))));
+            spans.push(Span::styled(row.name.as_str(), name));
         }
         Some(i) => {
             let change = &changes[i];
             spans.push(Span::raw("  "));
-            match theme::ext_span(&row.name) {
-                Some((start, ext_fg)) => {
+            match (stage_color(std::iter::once(change)), theme::ext_span(&row.name)) {
+                (None, Some((start, ext_fg))) => {
                     spans.push(Span::styled(&row.name[..start], Style::new().fg(TX)));
                     spans.push(Span::styled(&row.name[start..], Style::new().fg(ext_fg)));
                 }
-                None => spans.push(Span::styled(row.name.as_str(), Style::new().fg(TX))),
+                (fg, _) => spans.push(Span::styled(row.name.as_str(), Style::new().fg(fg.unwrap_or(TX)))),
             }
             let used: usize = spans.iter().map(|s| s.width()).sum();
-            let pad = width.saturating_sub(used + 3);
-            spans.push(Span::raw(" ".repeat(pad)));
-            let x = change.staged.map_or(' ', |k| k.letter());
-            let y = change.unstaged.map_or(' ', |k| k.letter());
-            spans.push(Span::styled(x.to_string(), Style::new().fg(GREEN)));
-            spans.push(Span::styled(y.to_string(), Style::new().fg(change.unstaged.map_or(TX, theme::kind))));
+            spans.push(Span::raw(" ".repeat(width.saturating_sub(used + 3))));
+            let letter = |k: Option<Kind>| k.map_or(' ', Kind::letter);
+            let (x, x_fg, y, y_fg) = match (change.staged, change.unstaged) {
+                (_, Some(Kind::Conflict)) => ('U', ORANGE, 'U', ORANGE),
+                (None, Some(Kind::Untracked)) => ('?', RED, '?', RED),
+                (staged, unstaged) => (letter(staged), GREEN, letter(unstaged), RED),
+            };
+            spans.push(Span::styled(x.to_string(), Style::new().fg(x_fg)));
+            spans.push(Span::styled(y.to_string(), Style::new().fg(y_fg)));
         }
     }
     Line::from(spans)
+}
+
+fn stage_color<'a>(changes: impl Iterator<Item = &'a Change>) -> Option<Color> {
+    let (mut staged, mut unstaged) = (false, false);
+    for change in changes {
+        staged |= change.staged.is_some();
+        unstaged |= change.unstaged.is_some();
+    }
+    match (staged, unstaged) {
+        (true, false) => Some(GREEN),
+        (true, true) => Some(YELLOW),
+        _ => None,
+    }
 }
 
 fn draw_diff(f: &mut Frame, app: &App, area: Rect) {

@@ -76,7 +76,8 @@ pub fn lines(old: &[u8], new: &[u8], out: &mut Vec<DiffLine>) {
             a = hunk.after.end;
         }
         context(out, &mut b, &mut a, end_b);
-        out[header].text = format!("@@ -{},{} +{},{} @@", start_b + 1, end_b - start_b, start_a + 1, a - start_a);
+        let range = |start: u32, len: u32| format!("{},{len}", if len == 0 { start } else { start + 1 });
+        out[header].text = format!("@@ -{} +{} @@", range(start_b, end_b - start_b), range(start_a, a - start_a));
         i = j + 1;
     }
 }

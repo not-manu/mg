@@ -1,6 +1,5 @@
 use ratatui::style::Color;
 
-use crate::git::Kind;
 
 const fn hex(v: u32) -> Color {
     Color::Rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
@@ -18,15 +17,6 @@ pub const RED: Color = hex(0xD14D41);
 pub const ORANGE: Color = hex(0xDA702C);
 pub const ADD_BG: Color = hex(0x1A1E0C);
 pub const DEL_BG: Color = hex(0x261312);
-
-pub fn kind(kind: Kind) -> Color {
-    match kind {
-        Kind::Added | Kind::Untracked => GREEN,
-        Kind::Modified => YELLOW,
-        Kind::Deleted | Kind::Conflict => RED,
-        Kind::TypeChange => ORANGE,
-    }
-}
 
 const COLORS: &[(&str, u32)] = &[
     ("rust", 0xBC5215),
