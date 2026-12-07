@@ -61,7 +61,7 @@ impl Graph {
                 i,
             );
         }
-        row[col * 2] = (if parents.len() > 1 { '#' } else { '*' }, col);
+        row[col * 2] = (if parents.len() > 1 { '■' } else { '▪' }, col);
         while self.lanes.last() == Some(&None) {
             self.lanes.pop();
         }
