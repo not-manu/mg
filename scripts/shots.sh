@@ -51,16 +51,23 @@ keys() {
   sleep 1
 }
 
+pixels() {
+  size=$(magick identify -format "%w %h" "$1")
+  echo "$size $2" | perl -ne '/(\d+) (\d+) (\d+):(\d+):(\d+):(\d+)/ and printf "%dx%d+%d+%d", $5 * $1 / 150, $6 * $2 / 40, $3 * $1 / 150, $4 * $2 / 40'
+}
+
 still() {
-  name="$1"; repo="$2"; shift 2
+  name="$1"; crop="$2"; repo="$3"; shift 3
   open_mg "$repo"
   [ $# -gt 0 ] && keys "$@"
-  screencapture -x -o -l "$id" "$work/raw/$name.png"
+  screencapture -x -o -l "$id" "$work/full.png"
   close_mg
+  magick "$work/full.png" -crop "$(pixels "$work/full.png" "$crop")" +repage "$work/raw/$name.png"
+  rm "$work/full.png"
 }
 
 animated() {
-  name="$1"; repo="$2"; seconds="$3"
+  name="$1"; crop="$2"; repo="$3"; seconds="$4"
   frames="$work/raw/$name-frames"
   mkdir -p "$frames"
   open_mg "$repo"
@@ -71,18 +78,19 @@ animated() {
     screencapture -x -o -l "$id" "$frames/$(printf %04d $n).png"
     sleep 0.05
   done
+  geometry=$(pixels "$frames/0001.png" "$crop")
   fps=$(perl -e "printf '%.3f', $n / ($(now) - $start)")
   close_mg
   ffmpeg -loglevel error -threads 1 -y -framerate "$fps" -i "$frames/%04d.png" \
-    -filter_complex "[0:v]split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=none" \
+    -filter_complex "[0:v]crop=$(echo "$geometry" | perl -ne '/(\d+)x(\d+)\+(\d+)\+(\d+)/ and print "$1:$2:$3:$4"'),split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=none" \
     "$work/raw/$name.gif"
   rm -rf "$frames"
 }
 
-still status "$work/dirty/ratatui" g g
-still branches "$work/dirty/ratatui" 2 g g
-still commits "$work/dirty/ratatui" 3 g g j j j j j j j j
-animated clean "$work/clean/ratatui" 4.6
+still status 0:0:150:40 "$work/dirty/ratatui" g g
+still graph 46:0:104:24 "$work/dirty/ratatui" 2 g g
+still commit 46:0:104:22 "$work/dirty/ratatui" 3 g g j j j j j j j j
+animated clean 75:11:40:15 "$work/clean/ratatui" 4.6
 
 for f in "$work"/raw/*.png "$work"/raw/*.gif; do
   base=$(basename "$f")
