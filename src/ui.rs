@@ -276,7 +276,7 @@ impl BranchCols {
     }
 
     fn subject(&self, width: usize) -> usize {
-        width.saturating_sub(2 + 7 + 2 + self.graph + 1 + self.right() + 4)
+        width.saturating_sub(2 + self.graph + 1 + self.right() + 4)
     }
 }
 
@@ -303,7 +303,7 @@ fn branch_row<'a>(app: &'a App, c: &'a Commit, row: Option<&'a Vec<(char, usize)
     let pad = room - subject.width();
     let (name, co) = who(c);
     let name_pad = cols.name - name.width() - co.len();
-    let mut spans = vec![Span::raw("  "), Span::styled(c.short.as_str(), Style::new().fg(sync_color(c.sync))), Span::raw("  ")];
+    let mut spans = vec![Span::raw("  ")];
     spans.extend(graph.iter().map(|&(ch, lane)| Span::styled(ch.to_string(), Style::new().fg(theme::lane_color(lane)))));
     spans.push(Span::raw(" ".repeat(cols.graph - graph.len())));
     spans.extend([
