@@ -68,6 +68,7 @@ pub struct App {
     pub branch_sel: usize,
     pub branch_log: Vec<Commit>,
     pub branch_graph: Graph,
+    pub branch_done: bool,
     pub branch_stats: std::collections::HashMap<gix::ObjectId, Shortstat>,
     stats_rx: Option<std::sync::mpsc::Receiver<Vec<(gix::ObjectId, Shortstat)>>>,
     pub log: Log,
@@ -102,6 +103,7 @@ impl App {
             branch_sel: 0,
             branch_log: Vec::new(),
             branch_graph: Graph::default(),
+            branch_done: false,
             branch_stats: Default::default(),
             stats_rx: None,
             log: Log::default(),
@@ -248,19 +250,9 @@ impl App {
                 self.diff.push(DiffLine::plain(LineKind::Branch, branch.name.clone()));
                 self.diff.push(DiffLine::plain(LineKind::Info, ""));
                 self.branch_graph.clear();
-                match self.repo.log(Some(&branch.name), 0, 200) {
-                    Ok(commits) => {
-                        for (i, c) in commits.iter().enumerate() {
-                            self.branch_graph.push(c.id, &c.parents);
-                            self.diff.push(DiffLine { file: i, ..DiffLine::plain(LineKind::LogRow, "") });
-                        }
-                        if commits.iter().any(|c| !self.branch_stats.contains_key(&c.id)) {
-                            self.stats_rx = Some(self.repo.shortstats(&branch.name, 200));
-                        }
-                        self.branch_log = commits;
-                    }
-                    Err(e) => self.error = Some(e.to_string()),
-                }
+                self.branch_log.clear();
+                self.branch_done = false;
+                self.more_branch_log();
             }
             (View::Log, Some(tree)) => {
                 let section: Vec<Change> = tree.files().iter().map(|&i| tree.changes[i].clone()).collect();
@@ -406,12 +398,43 @@ impl App {
     fn scroll_by(&mut self, delta: isize) {
         let max = self.diff.len().saturating_sub(1);
         self.scroll = self.scroll.saturating_add_signed(delta).min(max);
+        if self.scroll + self.page * 2 >= self.diff.len() {
+            self.more_branch_log();
+        }
     }
 
     fn jump(&mut self, end: bool) {
         match self.focus {
             Focus::List => self.select(if end { self.list_len().saturating_sub(1) } else { 0 }),
-            Focus::Diff => self.scroll = if end { self.diff.len().saturating_sub(self.page) } else { 0 },
+            Focus::Diff => {
+                if end {
+                    self.more_branch_log();
+                }
+                self.scroll = if end { self.diff.len().saturating_sub(self.page) } else { 0 };
+            }
+        }
+    }
+
+    fn more_branch_log(&mut self) {
+        const CHUNK: usize = 200;
+        if self.view != View::Branches || self.branch_done {
+            return;
+        }
+        let Some(name) = self.branches.get(self.branch_sel).map(|b| b.name.clone()) else { return };
+        let skip = self.branch_log.len();
+        match self.repo.log(Some(&name), skip, CHUNK) {
+            Ok(commits) => {
+                self.branch_done = commits.len() < CHUNK;
+                for (i, c) in commits.iter().enumerate() {
+                    self.branch_graph.push(c.id, &c.parents);
+                    self.diff.push(DiffLine { file: skip + i, ..DiffLine::plain(LineKind::LogRow, "") });
+                }
+                if commits.iter().any(|c| !self.branch_stats.contains_key(&c.id)) {
+                    self.stats_rx = Some(self.repo.shortstats(&name, skip + CHUNK));
+                }
+                self.branch_log.extend(commits);
+            }
+            Err(e) => self.error = Some(e.to_string()),
         }
     }
 

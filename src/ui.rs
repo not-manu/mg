@@ -6,6 +6,7 @@ use ratatui::widgets::{Clear, Paragraph};
 
 use crate::app::{App, Focus, View, ago};
 use crate::diff::LineKind;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use crate::git::{Change, Commit, Kind, Sync};
 use crate::popup::Popup;
 use crate::theme::{self, *};
@@ -256,7 +257,7 @@ impl BranchCols {
         let stats = || app.branch_log.iter().filter_map(|c| app.branch_stats.get(&c.id));
         let digits = |n: u32| n.to_string().len() + 1;
         BranchCols {
-            name: app.branch_log.iter().map(|c| who(c).0.chars().count() + who(c).1.len()).max().unwrap_or(0),
+            name: app.branch_log.iter().map(|c| who(c).0.width() + who(c).1.len()).max().unwrap_or(0),
             files: stats().map(|s| files_text(s.files).len()).max().unwrap_or(0),
             add: stats().map(|s| digits(s.adds)).max().unwrap_or(0),
             del: stats().map(|s| digits(s.dels)).max().unwrap_or(0),
@@ -271,7 +272,8 @@ fn files_text(n: u32) -> String {
 
 fn who(c: &Commit) -> (String, String) {
     let co = c.message.lines().filter(|l| l.to_ascii_lowercase().starts_with("co-authored-by:")).count();
-    let name: String = c.author.chars().take(18).collect();
+    let mut used = 0;
+    let name: String = c.author.chars().take_while(|ch| { used += ch.width().unwrap_or(0); used <= 18 }).collect();
     (name, if co > 0 { format!(" +{co}") } else { String::new() })
 }
 
@@ -286,7 +288,7 @@ fn branch_row<'a>(app: &'a App, c: &'a Commit, row: Option<&'a Vec<(char, usize)
     let subject: String = c.subject.chars().take(room).collect();
     let pad = room - subject.chars().count();
     let (name, co) = who(c);
-    let name_pad = cols.name - name.chars().count() - co.len();
+    let name_pad = cols.name - name.width() - co.len();
     let mut spans = vec![Span::raw("  "), Span::styled(c.short.as_str(), Style::new().fg(sync_color(c.sync))), Span::raw("  ")];
     spans.extend(graph.iter().map(|&(ch, lane)| Span::styled(ch.to_string(), Style::new().fg(theme::lane_color(lane)))));
     spans.extend([
@@ -331,7 +333,7 @@ fn branch_header(app: &App) -> Line<'_> {
     if b.current {
         spans.push(Span::styled("  checked out", Style::new().fg(TX2)));
     }
-    spans.push(Span::styled(format!("  ·  {}{} commits  ·  {}", app.branch_log.len(), if app.branch_log.len() >= 200 { "+" } else { "" }, ago(b.time)), Style::new().fg(TX2)));
+    spans.push(Span::styled(format!("  ·  {}{} commits  ·  {}", app.branch_log.len(), if app.branch_done { "" } else { "+" }, ago(b.time)), Style::new().fg(TX2)));
     Line::from(spans)
 }
 
