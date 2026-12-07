@@ -14,6 +14,7 @@ use std::time::Duration;
 use anyhow::Result;
 use crossterm::event::{self, Event, KeyEventKind};
 use crossterm::execute;
+use crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate};
 
 use app::App;
 
@@ -30,18 +31,23 @@ fn main() -> Result<()> {
 fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> Result<()> {
     let once = std::env::args().any(|a| a == "--once");
     while !app.quit {
+        app.flush();
+        execute!(std::io::stdout(), BeginSynchronizedUpdate)?;
         terminal.draw(|f| ui::draw(f, app))?;
+        execute!(std::io::stdout(), EndSynchronizedUpdate)?;
         if once {
             break;
         }
         let background = app.job.is_some() || app.pushing.is_some();
         let busy = app.highlight.is_pending() || app.avatars.is_pending() || background;
-        if !busy || event::poll(Duration::from_millis(if background { 80 } else { 10 }))? {
+        let mut ready = !busy || event::poll(Duration::from_millis(if background { 80 } else { 10 }))?;
+        while ready && !app.quit {
             match event::read()? {
                 Event::Key(key) if key.kind != KeyEventKind::Release => app.key(key),
                 Event::FocusGained => app.refresh(),
                 _ => {}
             }
+            ready = event::poll(Duration::ZERO)?;
         }
         app.highlight.drain();
         app.avatars.drain();

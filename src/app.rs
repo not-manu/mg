@@ -81,6 +81,7 @@ pub struct App {
     pub pushing: Option<String>,
     pub job: Option<(&'static str, std::thread::JoinHandle<anyhow::Result<()>>)>,
     pub quit: bool,
+    stale: bool,
 }
 
 impl App {
@@ -109,6 +110,7 @@ impl App {
             job: None,
             pushing: None,
             quit: false,
+            stale: false,
         };
         app.refresh();
         Ok(app)
@@ -201,6 +203,16 @@ impl App {
     }
 
     pub fn load_diff(&mut self) {
+        self.stale = true;
+    }
+
+    pub fn flush(&mut self) {
+        if std::mem::take(&mut self.stale) {
+            self.reload_diff();
+        }
+    }
+
+    fn reload_diff(&mut self) {
         self.diff.clear();
         self.hl_files.clear();
         self.highlight.next_generation();
