@@ -70,6 +70,16 @@ press 1.5 Enter
 press 0.6 j j
 sleep 1
 press 1.5 Escape
+press 1.2 1
+press 1.5 a
+press 1 c
+printf '%s' "docs: notes and tabs polish" | perl -ne 'print "$_\n" for split //' | while IFS= read -r ch; do
+  t send-keys -t s -l "$ch"
+  sleep 0.06
+done
+sleep 0.8
+press 1 Enter
+sleep 5
 
 touch "$work/stop"
 wait "$recorder"
