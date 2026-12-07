@@ -4,25 +4,13 @@ A git TUI written in Rust that opens instantly.
 
 ![mg](docs/shots/demo-80db6d65.gif)
 
-#### Try it
-
-```sh
-bunx @not-manu/mg@latest
-```
-
 #### Install
 
 ```sh
 bun add -g @not-manu/mg
 ```
 
-or without node:
-
-```sh
-curl -LsSf https://github.com/not-manu/mg/releases/latest/download/mg-installer.sh | sh
-```
-
-Then run `mg` in any repo. Update with `bun update -g @not-manu/mg` or by rerunning the curl line.
+Then run `mg` in any repo. To try it first, run `bunx @not-manu/mg`.
 
 #### Why
 
