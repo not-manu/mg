@@ -45,18 +45,31 @@ impl Graph {
                 row[i * 2] = ('│', i);
             }
         }
-        for &i in merging.iter().chain(&forks) {
+        let targets: Vec<usize> = merging.iter().chain(&forks).copied().collect();
+        for &i in &targets {
             let (lo, hi) = (i.min(col), i.max(col));
             for x in lo * 2 + 1..hi * 2 {
-                row[x] = if row[x].0 == '│' { ('┼', i) } else { ('─', i) };
+                if row[x].0 == ' ' || row[x].0 == '─' {
+                    row[x] = ('─', i);
+                } else if row[x].0 == '│' {
+                    row[x] = ('┼', row[x].1);
+                }
             }
+        }
+        for &i in &targets {
             let merge = merging.contains(&i);
+            let beyond = targets.iter().any(|&j| if i > col { j > i } else { j < i });
+            let up = merge || merging.iter().any(|&j| j == i);
+            let down = !merge || forks.contains(&i);
             row[i * 2] = (
-                match (merge, i > col) {
-                    (true, true) => '┘',
-                    (true, false) => '└',
-                    (false, true) => '┐',
-                    (false, false) => '┌',
+                match (beyond, up && down, up, i > col) {
+                    (_, true, _, _) => '┼',
+                    (true, _, true, _) => '┴',
+                    (true, _, false, _) => '┬',
+                    (false, _, true, true) => '┘',
+                    (false, _, true, false) => '└',
+                    (false, _, false, true) => '┐',
+                    (false, _, false, false) => '┌',
                 },
                 i,
             );
