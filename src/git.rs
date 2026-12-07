@@ -150,7 +150,7 @@ impl Repo {
             }
         }
         index.sort_entries();
-        index.write(Default::default(), gix::fs::SharedPermissions::Umask)?;
+        index.write(Default::default(), Default::default())?;
         self.index = index;
         Ok(())
     }

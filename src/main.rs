@@ -231,8 +231,12 @@ fn main() -> Result<()> {
 }
 
 fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> Result<()> {
+    let once = std::env::args().any(|a| a == "--once");
     while !app.quit {
         terminal.draw(|f| draw(f, app))?;
+        if once {
+            break;
+        }
         match event::read()? {
             Event::Key(key) if key.kind != KeyEventKind::Release => app.key(key),
             Event::FocusGained => app.refresh(),
