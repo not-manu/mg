@@ -2,6 +2,9 @@
 name = "mg"
 version = "0.1.0"
 edition = "2024"
+description = "A git TUI in Rust that opens instantly"
+repository = "https://github.com/not-manu/mg"
+homepage = "https://github.com/not-manu/mg"
 
 [dependencies]
 anyhow = "1.0.105"
@@ -32,3 +35,7 @@ unicode-width = "0.2.3"
 lto = true
 codegen-units = 1
 panic = "abort"
+
+[profile.dist]
+inherits = "release"
+strip = true
