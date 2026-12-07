@@ -53,7 +53,7 @@ fn draw_panel(f: &mut Frame, app: &App, view: View, area: Rect) {
         title.push(Span::styled(format!("  {} of {len}", sel + 1), Style::new().fg(TX3)));
     }
     f.render_widget(Paragraph::new(Line::from(title)), Rect { height: 1, ..area });
-    let list = Rect { x: area.x + 1, y: area.y + 2, width: area.width.saturating_sub(2), height: area.height.saturating_sub(3) };
+    let list = Rect { x: area.x + 1, y: area.y + 1, width: area.width.saturating_sub(2), height: area.height.saturating_sub(2) };
     let cursor = match (active, &app.focus) {
         (true, Focus::List) => UI,
         (true, Focus::Diff) => UI_FAINT,
