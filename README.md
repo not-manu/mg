@@ -1,6 +1,6 @@
 ### mg (manu's git-tui)
 
-A git TUI in Rust that opens instantly.
+A git TUI written in Rust that opens instantly.
 
 ![mg](docs/mg.png)
 
