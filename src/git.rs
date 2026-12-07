@@ -52,6 +52,13 @@ impl Change {
     }
 }
 
+pub struct Branch {
+    pub name: String,
+    pub current: bool,
+    pub id: gix::ObjectId,
+    pub time: i64,
+}
+
 pub struct Commit {
     pub id: gix::ObjectId,
     pub short: String,
@@ -228,10 +235,34 @@ impl Repo {
         Ok(())
     }
 
-    pub fn log(&self,skip: usize, limit: usize) -> Result<Vec<Commit>> {
+    pub fn branches(&self) -> Result<Vec<Branch>> {
+        let current = self.repo.head_name().ok().flatten().map(|n| n.shorten().to_string());
+        let mut out = Vec::new();
+        for reference in self.repo.references()?.local_branches()? {
+            let Ok(mut reference) = reference else { continue };
+            let name = reference.name().shorten().to_string();
+            let Ok(commit) = reference.peel_to_commit() else { continue };
+            let time = commit.time().map_or(0, |t| t.seconds);
+            out.push(Branch { current: current.as_deref() == Some(name.as_str()), name, id: commit.id, time });
+        }
+        out.sort_by(|a, b| b.current.cmp(&a.current).then(b.time.cmp(&a.time)));
+        Ok(out)
+    }
+
+    pub fn switch(&self, branch: &str) -> Result<()> {
+        self.git(&["switch", "--quiet", branch])
+    }
+
+    pub fn log(&self, start: Option<gix::ObjectId>, skip: usize, limit: usize) -> Result<Vec<Commit>> {
         use gix::revision::walk::Sorting;
-        let Ok(head) = self.repo.head_id() else { return Ok(Vec::new()) };
-        let walk = head.ancestors().sorting(Sorting::ByCommitTime(Default::default())).all()?;
+        let head = match start {
+            Some(id) => id,
+            None => match self.repo.head_id() {
+                Ok(id) => id.detach(),
+                Err(_) => return Ok(Vec::new()),
+            },
+        };
+        let walk = self.repo.rev_walk([head]).sorting(Sorting::ByCommitTime(Default::default())).all()?;
         let mut out = Vec::new();
         for info in walk.skip(skip).take(limit) {
             let commit = info?.object()?;

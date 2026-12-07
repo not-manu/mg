@@ -2,18 +2,28 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::Style;
 
 use crate::diff::{self, DiffLine, LineKind};
-use crate::git::{Change, Commit, Repo};
+use crate::git::{Branch, Change, Commit, Repo};
 use crate::highlight::{self, Lang};
 use crate::popup::{Action, Item, Outcome, Popup};
 use crate::tree::{Nav, TreeView};
 
 const MAX_DIFF_LINES: usize = 5000;
-const LOG_PAGE: usize = 500;
+const LOG_PAGE: usize = 200;
 
 #[derive(PartialEq, Clone, Copy)]
 pub enum View {
     Status,
+    Branches,
     Log,
+}
+
+impl View {
+    pub const ALL: [View; 3] = [View::Status, View::Branches, View::Log];
+
+    fn cycle(self, forward: bool) -> View {
+        let i = View::ALL.iter().position(|v| *v == self).unwrap_or(0);
+        View::ALL[(i + if forward { 1 } else { View::ALL.len() - 1 }) % View::ALL.len()]
+    }
 }
 
 #[derive(PartialEq)]
@@ -51,6 +61,8 @@ pub struct App {
     pub branch: String,
     pub view: View,
     pub status: TreeView,
+    pub branches: Vec<Branch>,
+    pub branch_sel: usize,
     pub log: Log,
     pub focus: Focus,
     pub diff: Vec<DiffLine>,
@@ -73,6 +85,8 @@ impl App {
             repo,
             view: View::Status,
             status: TreeView::default(),
+            branches: Vec::new(),
+            branch_sel: 0,
             log: Log::default(),
             focus: Focus::List,
             diff: Vec::new(),
@@ -95,22 +109,29 @@ impl App {
             Ok(changes) => self.status.set_changes(changes),
             Err(e) => self.error = Some(e.to_string()),
         }
-        if self.log.loaded {
-            let selected = self.log.selected().map(|c| c.id);
-            let count = self.log.commits.len().max(LOG_PAGE);
-            self.log.commits.clear();
-            self.log.exhausted = false;
-            self.load_commits(count);
-            if let Some(i) = selected.and_then(|id| self.log.commits.iter().position(|c| c.id == id)) {
-                self.log.sel = i;
-            }
-            self.log.sel = self.log.sel.min(self.log.commits.len().saturating_sub(1));
+        let selected_branch = self.branches.get(self.branch_sel).map(|b| b.name.clone());
+        match self.repo.branches() {
+            Ok(branches) => self.branches = branches,
+            Err(e) => self.error = Some(e.to_string()),
         }
+        if let Some(i) = selected_branch.and_then(|name| self.branches.iter().position(|b| b.name == name)) {
+            self.branch_sel = i;
+        }
+        self.branch_sel = self.branch_sel.min(self.branches.len().saturating_sub(1));
+        let selected = self.log.selected().map(|c| c.id);
+        let count = self.log.commits.len().max(LOG_PAGE);
+        self.log.commits.clear();
+        self.log.exhausted = false;
+        self.load_commits(count);
+        if let Some(i) = selected.and_then(|id| self.log.commits.iter().position(|c| c.id == id)) {
+            self.log.sel = i;
+        }
+        self.log.sel = self.log.sel.min(self.log.commits.len().saturating_sub(1));
         self.load_diff();
     }
 
     fn load_commits(&mut self, count: usize) {
-        match self.repo.log(self.log.commits.len(), count) {
+        match self.repo.log(None, self.log.commits.len(), count) {
             Ok(commits) => {
                 self.log.exhausted = commits.len() < count;
                 self.log.commits.extend(commits);
@@ -129,15 +150,13 @@ impl App {
         }
         self.view = view;
         self.focus = Focus::List;
-        if view == View::Log && !self.log.loaded {
-            self.load_commits(LOG_PAGE);
-        }
         self.load_diff();
     }
 
     pub fn tree(&self) -> Option<&TreeView> {
         match self.view {
             View::Status => Some(&self.status),
+            View::Branches => None,
             View::Log => self.log.open.as_ref(),
         }
     }
@@ -145,6 +164,7 @@ impl App {
     fn tree_mut(&mut self) -> Option<&mut TreeView> {
         match self.view {
             View::Status => Some(&mut self.status),
+            View::Branches => None,
             View::Log => self.log.open.as_mut(),
         }
     }
@@ -184,6 +204,21 @@ impl App {
                         .cloned()
                         .collect();
                     self.push_section(Some(title), section, source, headers);
+                }
+            }
+            (View::Branches, _) => {
+                let Some(branch) = self.branches.get(self.branch_sel) else { return };
+                let header = format!("{}  {}", branch.name, ago(branch.time));
+                self.diff.push(DiffLine::plain(LineKind::Title, header));
+                self.diff.push(DiffLine::plain(LineKind::Info, ""));
+                match self.repo.log(Some(branch.id), 0, 100) {
+                    Ok(commits) => {
+                        for c in commits {
+                            let line = format!("{}  {}  {}", c.short, c.subject, ago(c.time));
+                            self.diff.push(DiffLine::plain(LineKind::Message, line));
+                        }
+                    }
+                    Err(e) => self.error = Some(e.to_string()),
                 }
             }
             (View::Log, Some(tree)) => {
@@ -247,22 +282,29 @@ impl App {
     }
 
     fn list_len(&self) -> usize {
-        match self.tree() {
-            Some(tree) => tree.rows.len(),
-            None => self.log.commits.len(),
+        match (self.view, self.tree()) {
+            (_, Some(tree)) => tree.rows.len(),
+            (View::Branches, _) => self.branches.len(),
+            _ => self.log.commits.len(),
         }
     }
 
     fn list_sel(&self) -> usize {
-        match self.tree() {
-            Some(tree) => tree.sel,
-            None => self.log.sel,
+        match (self.view, self.tree()) {
+            (_, Some(tree)) => tree.sel,
+            (View::Branches, _) => self.branch_sel,
+            _ => self.log.sel,
         }
     }
 
     fn select(&mut self, i: usize) {
+        let view = self.view;
         let changed = match self.tree_mut() {
             Some(tree) => tree.select(i),
+            None if view == View::Branches => {
+                let i = i.min(self.branches.len().saturating_sub(1));
+                std::mem::replace(&mut self.branch_sel, i) != i
+            }
             None => {
                 let i = i.min(self.log.commits.len().saturating_sub(1));
                 let changed = self.log.sel != i;
@@ -327,7 +369,21 @@ impl App {
         }
     }
 
+    fn checkout(&mut self) {
+        let Some(branch) = self.branches.get(self.branch_sel) else { return };
+        if branch.current {
+            return;
+        }
+        if let Err(e) = self.repo.switch(&branch.name) {
+            self.error = Some(e.to_string());
+        }
+        self.refresh();
+    }
+
     fn toggle_stage(&mut self, all: bool) {
+        if self.view == View::Branches && !all {
+            return self.checkout();
+        }
         if self.view != View::Status {
             return;
         }
@@ -429,16 +485,16 @@ impl App {
             KeyCode::Char('g') if g => self.jump(false),
             KeyCode::Char('g') => self.pending_g = true,
             KeyCode::Char('G') => self.jump(true),
+            KeyCode::Char('0') => self.focus = Focus::Diff,
             KeyCode::Char('1') => self.switch(View::Status),
-            KeyCode::Char('2') => self.switch(View::Log),
-            KeyCode::Char('[') | KeyCode::Char(']') => {
-                self.switch(if self.view == View::Status { View::Log } else { View::Status })
-            }
+            KeyCode::Char('2') => self.switch(View::Branches),
+            KeyCode::Char('3') => self.switch(View::Log),
+            KeyCode::Tab => self.switch(self.view.cycle(true)),
+            KeyCode::BackTab => self.switch(self.view.cycle(false)),
             KeyCode::Char('h') | KeyCode::Left | KeyCode::Esc if self.focus == Focus::Diff => self.focus = Focus::List,
             KeyCode::Esc => self.close(),
             KeyCode::Char('h') | KeyCode::Left => self.back(),
             KeyCode::Char('l') | KeyCode::Right | KeyCode::Enter => self.open(),
-            KeyCode::Tab => self.focus = if self.focus == Focus::List { Focus::Diff } else { Focus::List },
             KeyCode::Char(' ') => self.toggle_stage(false),
             KeyCode::Char('a') => self.toggle_stage(true),
             KeyCode::Char('r') => self.refresh(),

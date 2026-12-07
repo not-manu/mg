@@ -13,23 +13,14 @@ use crate::tree::{Row, TreeView};
 
 pub fn draw(f: &mut Frame, app: &mut App) {
     let [main, status] = Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(f.area());
-    let left_width = match app.tree() {
-        Some(tree) => {
-            let widest = tree.rows.iter().map(row_width).max().unwrap_or(0) as u16;
-            (widest + 4).clamp(24, (main.width * 2 / 5).max(24))
-        }
-        None => (main.width * 2 / 5).max(30),
-    };
+    let widest = app.status.rows.iter().map(row_width).max().unwrap_or(0) as u16;
+    let left_width = (widest + 4).clamp(40, (main.width * 2 / 5).max(40));
     let [left, _, diff] =
         Layout::horizontal([Constraint::Length(left_width), Constraint::Length(2), Constraint::Fill(1)]).areas(main);
     app.page = diff.height.saturating_sub(1) as usize;
-    draw_tabs(f, app.view, Rect { height: 1, ..left });
-    let list = Rect { y: left.y + 1, height: left.height.saturating_sub(1), ..left };
-    let cursor = if app.focus == Focus::List { UI } else { UI_FAINT };
-    match (app.view, app.tree()) {
-        (View::Status, Some(tree)) => draw_tree(f, tree, false, cursor, list, "clean"),
-        (_, Some(tree)) => draw_tree(f, tree, true, cursor, list, "no file changes"),
-        (_, None) => draw_commits(f, app, cursor, list),
+    let panels: [Rect; 3] = Layout::vertical([Constraint::Fill(2), Constraint::Fill(1), Constraint::Fill(2)]).areas(left);
+    for (view, area) in View::ALL.into_iter().zip(panels) {
+        draw_panel(f, app, view, area);
     }
     draw_diff(f, app, diff);
     draw_hints(f, app, status);
@@ -38,20 +29,65 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     }
 }
 
-fn draw_tabs(f: &mut Frame, view: View, area: Rect) {
-    let spans: Vec<Span> = [(View::Status, "1", "status"), (View::Log, "2", "log")]
-        .into_iter()
-        .flat_map(|(v, n, name)| {
-            let active = v == view;
-            let bg = if active { UI } else { Color::Reset };
-            [
-                Span::styled(format!(" {n} "), Style::new().fg(if active { TX2 } else { TX3 }).bg(bg)),
-                Span::styled(format!("{name} "), Style::new().fg(if active { TAB } else { TX2 }).bg(bg)),
-                Span::raw(" "),
-            ]
+fn draw_panel(f: &mut Frame, app: &App, view: View, area: Rect) {
+    let active = app.view == view;
+    let (n, name, sel, len) = match view {
+        View::Status => ("1", "files", app.status.sel, app.status.rows.len()),
+        View::Branches => ("2", "branches", app.branch_sel, app.branches.len()),
+        View::Log => match &app.log.open {
+            Some(tree) => ("3", "commit files", tree.sel, tree.rows.len()),
+            None => ("3", "commits", app.log.sel, app.log.commits.len()),
+        },
+    };
+    let bg = if active { UI } else { Color::Reset };
+    let mut title = vec![
+        Span::raw(" "),
+        Span::styled(format!(" {n} "), Style::new().fg(if active { TX2 } else { TX3 }).bg(bg)),
+        Span::styled(format!("{name} "), Style::new().fg(if active { TAB } else { TX2 }).bg(bg)),
+    ];
+    if len > 0 {
+        title.push(Span::styled(format!(" {} of {len}", sel + 1), Style::new().fg(TX3)));
+    }
+    f.render_widget(Paragraph::new(Line::from(title)), Rect { height: 1, ..area });
+    let list = Rect { y: area.y + 1, height: area.height.saturating_sub(2), ..area };
+    let cursor = match (active, &app.focus) {
+        (true, Focus::List) => UI,
+        (true, Focus::Diff) => UI_FAINT,
+        _ => Color::Reset,
+    };
+    match view {
+        View::Status => draw_tree(f, &app.status, false, cursor, list, "clean"),
+        View::Branches => draw_branches(f, app, cursor, list),
+        View::Log => match &app.log.open {
+            Some(tree) => draw_tree(f, tree, true, cursor, list, "no file changes"),
+            None => draw_commits(f, app, cursor, list),
+        },
+    }
+}
+
+fn draw_branches(f: &mut Frame, app: &App, cursor: Color, area: Rect) {
+    let height = area.height as usize;
+    let top = window(app.branch_sel, app.branches.len(), height);
+    let width = area.width as usize;
+    let lines: Vec<Line> = app.branches[top..]
+        .iter()
+        .take(height)
+        .enumerate()
+        .map(|(i, b)| {
+            let time = ago(b.time);
+            let room = width.saturating_sub(4 + time.len() + 2);
+            let name: String = b.name.chars().take(room).collect();
+            let pad = room.saturating_sub(name.chars().count());
+            let line = Line::from(vec![
+                Span::styled(if b.current { "  * " } else { "    " }, Style::new().fg(BLUE)),
+                Span::styled(name, Style::new().fg(if b.current { BLUE } else { TX })),
+                Span::raw(" ".repeat(pad + 1)),
+                Span::styled(time, Style::new().fg(TX2)),
+            ]);
+            if top + i == app.branch_sel { line.style(Style::new().bg(cursor)) } else { line }
         })
         .collect();
-    f.render_widget(Paragraph::new(Line::from([vec![Span::raw(" ")], spans].concat())), area);
+    f.render_widget(Paragraph::new(lines), area);
 }
 
 fn window(sel: usize, len: usize, height: usize) -> usize {
@@ -305,9 +341,10 @@ pub fn draw_popup(f: &mut Frame, popup: &Popup, error: Option<&str>, screen: Rec
 fn draw_hints(f: &mut Frame, app: &App, area: Rect) {
     let right = format!("{}@{} ", app.name, app.branch);
     let hints: &[(&str, &str)] = match (app.view, app.log.open.is_some()) {
-        (View::Status, _) => &[("space", "stage"), ("a", "all"), ("c", "commit"), ("d", "discard"), ("tab", "diff"), ("2", "log"), ("q", "quit")],
-        (View::Log, false) => &[("enter", "files"), ("tab", "diff"), ("1", "status"), ("q", "quit")],
-        (View::Log, true) => &[("esc", "commits"), ("tab", "diff"), ("1", "status"), ("q", "quit")],
+        (View::Status, _) => &[("space", "stage"), ("a", "all"), ("c", "commit"), ("d", "discard"), ("tab", "panel"), ("0", "diff"), ("q", "quit")],
+        (View::Branches, _) => &[("space", "checkout"), ("tab", "panel"), ("0", "diff"), ("q", "quit")],
+        (View::Log, false) => &[("enter", "files"), ("tab", "panel"), ("0", "diff"), ("q", "quit")],
+        (View::Log, true) => &[("esc", "commits"), ("tab", "panel"), ("0", "diff"), ("q", "quit")],
     };
     let left = match &app.error {
         Some(e) => Line::styled(format!(" {e}"), Style::new().fg(RED)),
