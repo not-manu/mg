@@ -15,6 +15,8 @@ pub enum Kind {
     TypeChange,
     Conflict,
     Untracked,
+    Renamed,
+    Copied,
 }
 
 impl Kind {
@@ -26,15 +28,37 @@ impl Kind {
             Kind::TypeChange => 'T',
             Kind::Conflict => 'U',
             Kind::Untracked => '?',
+            Kind::Renamed => 'R',
+            Kind::Copied => 'C',
         }
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Change {
     pub path: String,
     pub staged: Option<Kind>,
     pub unstaged: Option<Kind>,
+    pub from: Option<String>,
+    pub blobs: [Option<gix::ObjectId>; 2],
+}
+
+impl Change {
+    pub fn label(&self) -> String {
+        match &self.from {
+            Some(from) => format!("{from} -> {}", self.path),
+            None => self.path.clone(),
+        }
+    }
+}
+
+pub struct Commit {
+    pub id: gix::ObjectId,
+    pub short: String,
+    pub subject: String,
+    pub message: String,
+    pub author: String,
+    pub time: i64,
 }
 
 pub struct Repo {
@@ -92,11 +116,7 @@ impl Repo {
                 }
                 Item::TreeIndex(c) => (true, tree_kind(c)),
             };
-            let entry = map.entry(path.clone()).or_insert(Change {
-                path,
-                staged: None,
-                unstaged: None,
-            });
+            let entry = map.entry(path.clone()).or_insert(Change { path, ..Default::default() });
             if staged {
                 entry.staged = Some(kind);
             } else {
@@ -153,6 +173,68 @@ impl Repo {
         index.write(Default::default(), Default::default())?;
         self.index = index;
         Ok(())
+    }
+
+    pub fn log(&self, skip: usize, limit: usize) -> Result<Vec<Commit>> {
+        use gix::revision::walk::Sorting;
+        let Ok(head) = self.repo.head_id() else { return Ok(Vec::new()) };
+        let walk = head.ancestors().sorting(Sorting::ByCommitTime(Default::default())).all()?;
+        let mut out = Vec::new();
+        for info in walk.skip(skip).take(limit) {
+            let commit = info?.object()?;
+            let message = commit.message_raw_sloppy().to_str_lossy().trim_end().to_string();
+            let author = commit.author()?;
+            out.push(Commit {
+                id: commit.id,
+                short: commit.id.to_hex_with_len(7).to_string(),
+                subject: message.lines().next().unwrap_or_default().to_string(),
+                author: author.name.to_str_lossy().into_owned(),
+                time: author.time()?.seconds,
+                message,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn commit_changes(&self, id: gix::ObjectId) -> Result<Vec<Change>> {
+        use gix::object::tree::diff::ChangeDetached as C;
+        let commit = self.repo.find_commit(id)?;
+        let tree = commit.tree()?;
+        let parent = match commit.parent_ids().next() {
+            Some(parent) => Some(parent.object()?.into_commit().tree()?),
+            None => None,
+        };
+        let mut out: Vec<Change> = Vec::new();
+        for change in self.repo.diff_tree_to_tree(parent.as_ref(), &tree, None)? {
+            let (path, kind, from, old, new, mode) = match change {
+                C::Addition { location, id, entry_mode, .. } => (location, Kind::Added, None, None, Some(id), entry_mode),
+                C::Deletion { location, id, entry_mode, .. } => (location, Kind::Deleted, None, Some(id), None, entry_mode),
+                C::Modification { location, previous_id, id, entry_mode, previous_entry_mode, .. } => {
+                    let kind = if previous_entry_mode.kind() == entry_mode.kind() { Kind::Modified } else { Kind::TypeChange };
+                    (location, kind, None, Some(previous_id), Some(id), entry_mode)
+                }
+                C::Rewrite { source_location, source_id, location, id, entry_mode, copy, .. } => {
+                    let kind = if copy { Kind::Copied } else { Kind::Renamed };
+                    (location, kind, Some(source_location.to_str_lossy().into_owned()), Some(source_id), Some(id), entry_mode)
+                }
+            };
+            if mode.is_tree() {
+                continue;
+            }
+            out.push(Change {
+                path: path.to_str_lossy().into_owned(),
+                staged: Some(kind),
+                unstaged: None,
+                from,
+                blobs: [old, new],
+            });
+        }
+        out.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(out)
+    }
+
+    pub fn blob(&self, id: Option<gix::ObjectId>) -> Option<Vec<u8>> {
+        Some(self.repo.find_blob(id?).ok()?.detach().data)
     }
 
     pub fn head_blob(&self, path: &str) -> Option<Vec<u8>> {

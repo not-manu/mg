@@ -22,7 +22,91 @@ impl Row {
     }
 }
 
-pub fn rows(changes: &[Change], collapsed: &HashSet<String>) -> Vec<Row> {
+pub enum Nav {
+    Moved,
+    Stay,
+    OpenFile,
+    AtRoot,
+}
+
+#[derive(Default)]
+pub struct TreeView {
+    pub changes: Vec<Change>,
+    pub collapsed: HashSet<String>,
+    pub rows: Vec<Row>,
+    pub sel: usize,
+}
+
+impl TreeView {
+    pub fn new(changes: Vec<Change>) -> Self {
+        let mut view = TreeView { changes, ..Default::default() };
+        view.rebuild(None);
+        view
+    }
+
+    pub fn set_changes(&mut self, changes: Vec<Change>) {
+        let selected = self.selected().map(|r| r.path.clone());
+        self.changes = changes;
+        self.rebuild(selected);
+    }
+
+    fn rebuild(&mut self, selected: Option<String>) {
+        self.rows = rows(&self.changes, &self.collapsed);
+        if let Some(i) = selected.and_then(|path| self.rows.iter().position(|r| r.path == path)) {
+            self.sel = i;
+        }
+        self.sel = self.sel.min(self.rows.len().saturating_sub(1));
+    }
+
+    pub fn selected(&self) -> Option<&Row> {
+        self.rows.get(self.sel)
+    }
+
+    pub fn select(&mut self, i: usize) -> bool {
+        let i = i.min(self.rows.len().saturating_sub(1));
+        std::mem::replace(&mut self.sel, i) != i
+    }
+
+    pub fn files(&self) -> Vec<usize> {
+        let Some(row) = self.selected() else { return Vec::new() };
+        if let Some(i) = row.change {
+            return vec![i];
+        }
+        let prefix = format!("{}/", row.path);
+        rows(&self.changes, &HashSet::new())
+            .into_iter()
+            .filter_map(|r| r.change)
+            .filter(|&i| self.changes[i].path.starts_with(&prefix))
+            .collect()
+    }
+
+    pub fn expand(&mut self, expanded: bool) -> Nav {
+        let Some(row) = self.selected() else { return Nav::Stay };
+        if row.is_dir() && row.expanded != expanded {
+            let path = row.path.clone();
+            if expanded {
+                self.collapsed.remove(&path);
+            } else {
+                self.collapsed.insert(path.clone());
+            }
+            self.rebuild(Some(path));
+            return Nav::Moved;
+        }
+        if expanded {
+            return if row.is_dir() { Nav::Stay } else { Nav::OpenFile };
+        }
+        let depth = row.depth;
+        match self.rows[..self.sel].iter().rposition(|r| r.depth < depth) {
+            Some(parent) if depth > 0 => {
+                self.sel = parent;
+                Nav::Moved
+            }
+            _ => Nav::AtRoot,
+        }
+    }
+}
+
+fn rows(changes: &[Change], collapsed: &HashSet<String>) -> Vec<Row> {
     let mut root = Dir::default();
     for (i, change) in changes.iter().enumerate() {
         let mut parts: Vec<&str> = change.path.split('/').collect();

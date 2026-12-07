@@ -1,0 +1,399 @@
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::style::Style;
+
+use crate::diff::{self, DiffLine, LineKind};
+use crate::git::{Change, Commit, Repo};
+use crate::highlight::{self, Lang};
+use crate::tree::{Nav, TreeView};
+
+const MAX_DIFF_LINES: usize = 5000;
+const LOG_PAGE: usize = 500;
+
+#[derive(PartialEq, Clone, Copy)]
+pub enum View {
+    Status,
+    Log,
+}
+
+#[derive(PartialEq)]
+pub enum Focus {
+    List,
+    Diff,
+}
+
+#[derive(Clone, Copy)]
+enum Source {
+    Staged,
+    Unstaged,
+    Commit,
+}
+
+#[derive(Default)]
+pub struct Log {
+    pub commits: Vec<Commit>,
+    pub sel: usize,
+    pub loaded: bool,
+    pub exhausted: bool,
+    pub open: Option<TreeView>,
+    changes: Option<(gix::ObjectId, Vec<Change>)>,
+}
+
+impl Log {
+    pub fn selected(&self) -> Option<&Commit> {
+        self.commits.get(self.sel)
+    }
+}
+
+pub struct App {
+    pub repo: Repo,
+    pub name: String,
+    pub branch: String,
+    pub view: View,
+    pub status: TreeView,
+    pub log: Log,
+    pub focus: Focus,
+    pub diff: Vec<DiffLine>,
+    pub highlight: highlight::Cache,
+    hl_files: Vec<[Option<u64>; 2]>,
+    pub scroll: usize,
+    pub page: usize,
+    pending_g: bool,
+    pub error: Option<String>,
+    pub quit: bool,
+}
+
+impl App {
+    pub fn new() -> anyhow::Result<Self> {
+        let repo = Repo::discover()?;
+        let mut app = App {
+            name: repo.name(),
+            branch: repo.branch(),
+            repo,
+            view: View::Status,
+            status: TreeView::default(),
+            log: Log::default(),
+            focus: Focus::List,
+            diff: Vec::new(),
+            highlight: highlight::Cache::new(),
+            hl_files: Vec::new(),
+            scroll: 0,
+            page: 20,
+            pending_g: false,
+            error: None,
+            quit: false,
+        };
+        app.refresh();
+        Ok(app)
+    }
+
+    pub fn refresh(&mut self) {
+        self.branch = self.repo.branch();
+        match self.repo.status() {
+            Ok(changes) => self.status.set_changes(changes),
+            Err(e) => self.error = Some(e.to_string()),
+        }
+        if self.log.loaded {
+            let selected = self.log.selected().map(|c| c.id);
+            let count = self.log.commits.len().max(LOG_PAGE);
+            self.log.commits.clear();
+            self.log.exhausted = false;
+            self.load_commits(count);
+            if let Some(i) = selected.and_then(|id| self.log.commits.iter().position(|c| c.id == id)) {
+                self.log.sel = i;
+            }
+            self.log.sel = self.log.sel.min(self.log.commits.len().saturating_sub(1));
+        }
+        self.load_diff();
+    }
+
+    fn load_commits(&mut self, count: usize) {
+        match self.repo.log(self.log.commits.len(), count) {
+            Ok(commits) => {
+                self.log.exhausted = commits.len() < count;
+                self.log.commits.extend(commits);
+            }
+            Err(e) => {
+                self.log.exhausted = true;
+                self.error = Some(e.to_string());
+            }
+        }
+        self.log.loaded = true;
+    }
+
+    fn switch(&mut self, view: View) {
+        if self.view == view {
+            return;
+        }
+        self.view = view;
+        self.focus = Focus::List;
+        if view == View::Log && !self.log.loaded {
+            self.load_commits(LOG_PAGE);
+        }
+        self.load_diff();
+    }
+
+    pub fn tree(&self) -> Option<&TreeView> {
+        match self.view {
+            View::Status => Some(&self.status),
+            View::Log => self.log.open.as_ref(),
+        }
+    }
+
+    fn tree_mut(&mut self) -> Option<&mut TreeView> {
+        match self.view {
+            View::Status => Some(&mut self.status),
+            View::Log => self.log.open.as_mut(),
+        }
+    }
+
+    fn commit_changes(&mut self) -> Vec<Change> {
+        let Some(id) = self.log.selected().map(|c| c.id) else { return Vec::new() };
+        if let Some((cached, changes)) = &self.log.changes
+            && *cached == id
+        {
+            return changes.clone();
+        }
+        let changes = self.repo.commit_changes(id).unwrap_or_else(|e| {
+            self.error = Some(e.to_string());
+            Vec::new()
+        });
+        self.log.changes = Some((id, changes.clone()));
+        changes
+    }
+
+    pub fn load_diff(&mut self) {
+        self.diff.clear();
+        self.hl_files.clear();
+        self.highlight.next_generation();
+        self.scroll = 0;
+        match (self.view, &self.log.open) {
+            (View::Status, _) => {
+                let files = self.status.files();
+                let headers = self.status.selected().is_some_and(|r| r.is_dir());
+                for (source, title) in [(Source::Staged, "staged changes"), (Source::Unstaged, "unstaged changes")] {
+                    let section: Vec<Change> = files
+                        .iter()
+                        .map(|&i| &self.status.changes[i])
+                        .filter(|c| match source {
+                            Source::Staged => c.staged.is_some(),
+                            _ => c.unstaged.is_some(),
+                        })
+                        .cloned()
+                        .collect();
+                    self.push_section(Some(title), section, source, headers);
+                }
+            }
+            (View::Log, Some(tree)) => {
+                let section: Vec<Change> = tree.files().iter().map(|&i| tree.changes[i].clone()).collect();
+                let headers = tree.selected().is_some_and(|r| r.is_dir());
+                self.push_section(None, section, Source::Commit, headers);
+            }
+            (View::Log, None) => {
+                let Some(commit) = self.log.selected() else { return };
+                let header = format!("{}  {}  {}", commit.short, commit.author, ago(commit.time));
+                let message: Vec<String> = commit.message.lines().map(String::from).collect();
+                self.diff.push(DiffLine::plain(LineKind::Info, header));
+                self.diff.push(DiffLine::plain(LineKind::Info, ""));
+                for line in message {
+                    self.diff.push(DiffLine::plain(LineKind::Message, line));
+                }
+                let changes = self.commit_changes();
+                self.push_section(None, changes, Source::Commit, true);
+            }
+        }
+    }
+
+    fn push_section(&mut self, title: Option<&str>, changes: Vec<Change>, source: Source, headers: bool) {
+        if changes.is_empty() {
+            return;
+        }
+        if let Some(title) = title {
+            if !self.diff.is_empty() {
+                self.diff.push(DiffLine::plain(LineKind::Info, ""));
+            }
+            self.diff.push(DiffLine::plain(LineKind::Title, title));
+        }
+        for (n, change) in changes.iter().enumerate() {
+            if self.diff.len() > MAX_DIFF_LINES {
+                let more = changes.len() - n;
+                self.diff.push(DiffLine::plain(LineKind::Info, format!("... {more} more files")));
+                break;
+            }
+            if headers {
+                self.diff.push(DiffLine::plain(LineKind::Info, ""));
+                self.diff.push(DiffLine::plain(LineKind::File, change.label()));
+            }
+            let path = &change.path;
+            let (old, new) = match source {
+                Source::Staged => (self.repo.head_blob(path), self.repo.index_blob(path)),
+                Source::Unstaged => (self.repo.index_blob(path), self.repo.worktree_blob(path)),
+                Source::Commit => (self.repo.blob(change.blobs[0]), self.repo.blob(change.blobs[1])),
+            };
+            let (old, new) = (old.unwrap_or_default(), new.unwrap_or_default());
+            let lang = Lang::detect(path);
+            let keys = [&old, &new].map(|src| self.highlight.request(lang, src));
+            self.hl_files.push(keys);
+            diff::lines(&old, &new, self.hl_files.len() - 1, &mut self.diff);
+        }
+    }
+
+    pub fn line_highlights(&self, line: &DiffLine) -> Option<&[(usize, usize, Style)]> {
+        let (new, index) = line.source_line()?;
+        let key = self.hl_files.get(line.file)?[new as usize]?;
+        Some(self.highlight.get(key)?.get(index)?.as_slice())
+    }
+
+    fn list_len(&self) -> usize {
+        match self.tree() {
+            Some(tree) => tree.rows.len(),
+            None => self.log.commits.len(),
+        }
+    }
+
+    fn list_sel(&self) -> usize {
+        match self.tree() {
+            Some(tree) => tree.sel,
+            None => self.log.sel,
+        }
+    }
+
+    fn select(&mut self, i: usize) {
+        let changed = match self.tree_mut() {
+            Some(tree) => tree.select(i),
+            None => {
+                let i = i.min(self.log.commits.len().saturating_sub(1));
+                let changed = self.log.sel != i;
+                self.log.sel = i;
+                if !self.log.exhausted && i + 50 >= self.log.commits.len() {
+                    self.load_commits(LOG_PAGE);
+                }
+                changed
+            }
+        };
+        if changed {
+            self.load_diff();
+        }
+    }
+
+    fn move_by(&mut self, delta: isize) {
+        match self.focus {
+            Focus::List => self.select(self.list_sel().saturating_add_signed(delta)),
+            Focus::Diff => self.scroll_by(delta),
+        }
+    }
+
+    fn scroll_by(&mut self, delta: isize) {
+        let max = self.diff.len().saturating_sub(1);
+        self.scroll = self.scroll.saturating_add_signed(delta).min(max);
+    }
+
+    fn jump(&mut self, end: bool) {
+        match self.focus {
+            Focus::List => self.select(if end { self.list_len().saturating_sub(1) } else { 0 }),
+            Focus::Diff => self.scroll = if end { self.diff.len().saturating_sub(self.page) } else { 0 },
+        }
+    }
+
+    fn open(&mut self) {
+        if self.view == View::Log && self.log.open.is_none() {
+            if self.log.selected().is_some() {
+                let changes = self.commit_changes();
+                self.log.open = Some(TreeView::new(changes));
+                self.load_diff();
+            }
+            return;
+        }
+        match self.tree_mut().map(|t| t.expand(true)) {
+            Some(Nav::Moved) => self.load_diff(),
+            Some(Nav::OpenFile) => self.focus = Focus::Diff,
+            _ => {}
+        }
+    }
+
+    fn back(&mut self) {
+        match self.tree_mut().map(|t| t.expand(false)) {
+            Some(Nav::Moved) => self.load_diff(),
+            Some(Nav::AtRoot) => self.close(),
+            _ => {}
+        }
+    }
+
+    fn close(&mut self) {
+        if self.view == View::Log && self.log.open.take().is_some() {
+            self.load_diff();
+        }
+    }
+
+    fn toggle_stage(&mut self, all: bool) {
+        if self.view != View::Status {
+            return;
+        }
+        let files: Vec<&Change> = if all {
+            self.status.changes.iter().collect()
+        } else {
+            self.status.files().into_iter().map(|i| &self.status.changes[i]).collect()
+        };
+        let unstaged: Vec<&str> = files.iter().filter(|c| c.unstaged.is_some()).map(|c| c.path.as_str()).collect();
+        let result = if !unstaged.is_empty() {
+            self.repo.stage(&unstaged)
+        } else {
+            self.repo.unstage(&files.iter().map(|c| c.path.as_str()).collect::<Vec<_>>())
+        };
+        if let Err(e) = result {
+            self.error = Some(e.to_string());
+        }
+        self.refresh();
+    }
+
+    pub fn key(&mut self, key: KeyEvent) {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let half = (self.page / 2).max(1) as isize;
+        let g = std::mem::take(&mut self.pending_g);
+        self.error = None;
+        match key.code {
+            KeyCode::Char('c') if ctrl => self.quit = true,
+            KeyCode::Char('d') if ctrl => self.move_by(half),
+            KeyCode::Char('u') if ctrl => self.move_by(-half),
+            KeyCode::Char('e') if ctrl => self.scroll_by(1),
+            KeyCode::Char('y') if ctrl => self.scroll_by(-1),
+            KeyCode::Char('q') => self.quit = true,
+            KeyCode::Char('j') | KeyCode::Down => self.move_by(1),
+            KeyCode::Char('k') | KeyCode::Up => self.move_by(-1),
+            KeyCode::Char('J') => self.scroll_by(1),
+            KeyCode::Char('K') => self.scroll_by(-1),
+            KeyCode::Char('g') if g => self.jump(false),
+            KeyCode::Char('g') => self.pending_g = true,
+            KeyCode::Char('G') => self.jump(true),
+            KeyCode::Char('1') => self.switch(View::Status),
+            KeyCode::Char('2') => self.switch(View::Log),
+            KeyCode::Char('[') | KeyCode::Char(']') => {
+                self.switch(if self.view == View::Status { View::Log } else { View::Status })
+            }
+            KeyCode::Char('h') | KeyCode::Left | KeyCode::Esc if self.focus == Focus::Diff => self.focus = Focus::List,
+            KeyCode::Esc => self.close(),
+            KeyCode::Char('h') | KeyCode::Left => self.back(),
+            KeyCode::Char('l') | KeyCode::Right | KeyCode::Enter => self.open(),
+            KeyCode::Tab => self.focus = if self.focus == Focus::List { Focus::Diff } else { Focus::List },
+            KeyCode::Char(' ') => self.toggle_stage(false),
+            KeyCode::Char('a') => self.toggle_stage(true),
+            KeyCode::Char('r') => self.refresh(),
+            _ => {}
+        }
+    }
+}
+
+pub fn ago(time: i64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    let s = (now - time).max(0);
+    match s {
+        0..60 => "now".into(),
+        60..3600 => format!("{}m", s / 60),
+        3600..86400 => format!("{}h", s / 3600),
+        86400..604800 => format!("{}d", s / 86400),
+        604800..2592000 => format!("{}w", s / 604800),
+        2592000..31536000 => format!("{}mo", s / 2592000),
+        _ => format!("{}y", s / 31536000),
+    }
+}

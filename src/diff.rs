@@ -7,6 +7,7 @@ const CONTEXT: u32 = 3;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum LineKind {
     Title,
+    Message,
     File,
     Hunk,
     Context,
