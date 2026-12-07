@@ -1,0 +1,11 @@
+[package]
+name = "mg"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.105"
+crossterm = "0.29.0"
+gix = { version = "0.91.0", features = ["status", "blob-diff"] }
+imara-diff = "0.2.0"
+ratatui = "0.30.2"
