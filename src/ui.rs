@@ -250,19 +250,33 @@ struct BranchCols {
     add: usize,
     del: usize,
     most: u32,
+    graph: usize,
+    wide: bool,
 }
 
 impl BranchCols {
-    fn of(app: &App) -> Self {
+    fn of(app: &App, width: usize) -> Self {
         let stats = || app.branch_log.iter().filter_map(|c| app.branch_stats.get(&c.id));
         let digits = |n: u32| n.to_string().len() + 1;
-        BranchCols {
+        let mut cols = BranchCols {
             name: app.branch_log.iter().map(|c| who(c).0.width() + who(c).1.len()).max().unwrap_or(0),
             files: stats().map(|s| files_text(s.files).len()).max().unwrap_or(0),
             add: stats().map(|s| digits(s.adds)).max().unwrap_or(0),
             del: stats().map(|s| digits(s.dels)).max().unwrap_or(0),
             most: stats().map(|s| s.adds + s.dels).max().unwrap_or(1).max(1),
-        }
+            graph: app.branch_graph.rows.iter().map(Vec::len).max().unwrap_or(0).min(width / 4),
+            wide: false,
+        };
+        cols.wide = cols.subject(width) >= 24;
+        cols
+    }
+
+    fn right(&self) -> usize {
+        self.name + 2 + self.files + 2 + self.add + 1 + self.del + 2 + BAR + 2 + 3
+    }
+
+    fn subject(&self, width: usize) -> usize {
+        width.saturating_sub(2 + 7 + 2 + self.graph + 1 + self.right() + 4)
     }
 }
 
@@ -278,19 +292,20 @@ fn who(c: &Commit) -> (String, String) {
 }
 
 fn branch_row<'a>(app: &'a App, c: &'a Commit, row: Option<&'a Vec<(char, usize)>>, width: usize, cols: &BranchCols) -> Line<'a> {
-    let graph = row.map_or(&[][..], |r| r.as_slice());
-    let stat = app.branch_stats.get(&c.id);
-    let right = cols.name + 2 + cols.files + 2 + cols.add + 1 + cols.del + 2 + BAR + 2 + 3;
-    let left = 2 + c.short.len() + 2 + graph.len() + 1;
-    let Some(room) = width.checked_sub(left + right + 4).filter(|&r| r >= 24) else {
+    if !cols.wide {
         return commit_line(app, c, row, width);
-    };
-    let subject: String = c.subject.chars().take(room).collect();
-    let pad = room - subject.chars().count();
+    }
+    let graph = &row.map_or(&[][..], |r| r.as_slice())[..row.map_or(0, |r| r.len().min(cols.graph))];
+    let stat = app.branch_stats.get(&c.id);
+    let room = cols.subject(width);
+    let mut used = 0;
+    let subject: String = c.subject.chars().take_while(|ch| { used += ch.width().unwrap_or(0); used <= room }).collect();
+    let pad = room - subject.width();
     let (name, co) = who(c);
     let name_pad = cols.name - name.width() - co.len();
     let mut spans = vec![Span::raw("  "), Span::styled(c.short.as_str(), Style::new().fg(sync_color(c.sync))), Span::raw("  ")];
     spans.extend(graph.iter().map(|&(ch, lane)| Span::styled(ch.to_string(), Style::new().fg(theme::lane_color(lane)))));
+    spans.push(Span::raw(" ".repeat(cols.graph - graph.len())));
     spans.extend([
         Span::raw(" "),
         Span::styled(subject, Style::new().fg(TX)),
@@ -348,7 +363,7 @@ fn draw_diff(f: &mut Frame, app: &App, area: Rect) {
     let area = Rect { y: area.y + 1, height: area.height.saturating_sub(1), ..area };
     let num = |n: Option<u32>| n.map_or("    ".to_string(), |n| format!("{n:>4}"));
     let stats = StatWidths::of(&app.diff);
-    let cols = BranchCols::of(app);
+    let cols = BranchCols::of(app, area.width as usize);
     let lines: Vec<Line> = app.diff[app.scroll.min(app.diff.len())..]
         .iter()
         .take(area.height as usize)
