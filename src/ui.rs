@@ -17,7 +17,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     let [main, _, status] =
         Layout::vertical([Constraint::Fill(1), Constraint::Length(1), Constraint::Length(1)]).areas(body);
     let widest = app.status.rows.iter().map(row_width).max().unwrap_or(0) as u16;
-    let left_width = (widest + 6).clamp(44, (main.width * 2 / 5).max(44));
+    let left_width = (widest + 6).max(main.width * 3 / 10).clamp(44, (main.width * 2 / 5).max(44));
     let [left, _, diff] =
         Layout::horizontal([Constraint::Length(left_width), Constraint::Length(3), Constraint::Fill(1)]).areas(main);
     app.page = diff.height.saturating_sub(1) as usize;
