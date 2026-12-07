@@ -53,15 +53,15 @@ impl Graph {
             let merge = merging.contains(&i);
             row[i * 2] = (
                 match (merge, i > col) {
-                    (true, true) => '╯',
-                    (true, false) => '╰',
-                    (false, true) => '╮',
-                    (false, false) => '╭',
+                    (true, true) => '┘',
+                    (true, false) => '└',
+                    (false, true) => '┐',
+                    (false, false) => '┌',
                 },
                 i,
             );
         }
-        row[col * 2] = (if parents.len() > 1 { '⏣' } else { '◯' }, col);
+        row[col * 2] = (if parents.len() > 1 { '#' } else { '*' }, col);
         while self.lanes.last() == Some(&None) {
             self.lanes.pop();
         }
