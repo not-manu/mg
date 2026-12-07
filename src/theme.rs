@@ -7,6 +7,10 @@ const fn hex(v: u32) -> Color {
 
 pub const TX: Color = hex(0xCECDC3);
 pub const TX2: Color = hex(0x878580);
+pub const TX3: Color = hex(0x575653);
+pub const CYAN: Color = hex(0x3AA99F);
+pub const PURPLE: Color = hex(0x8B7EC8);
+pub const MAGENTA: Color = hex(0xCE5D97);
 pub const GREY: Color = hex(0x6F6E69);
 pub const UI: Color = hex(0x282726);
 pub const UI_FAINT: Color = hex(0x1C1B1A);
@@ -17,6 +21,8 @@ pub const RED: Color = hex(0xD14D41);
 pub const ORANGE: Color = hex(0xDA702C);
 pub const ADD_BG: Color = hex(0x1A1E0C);
 pub const DEL_BG: Color = hex(0x261312);
+pub const ADD_WORD_BG: Color = hex(0x252D09);
+pub const DEL_WORD_BG: Color = hex(0x3E1715);
 
 const COLORS: &[(&str, u32)] = &[
     ("rust", 0xBC5215),

@@ -1,9 +1,11 @@
 mod diff;
 mod git;
+mod highlight;
 mod theme;
 mod tree;
 
 use std::collections::HashSet;
+use std::time::Duration;
 
 use anyhow::Result;
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -16,6 +18,7 @@ use ratatui::widgets::Paragraph;
 
 use diff::{DiffLine, LineKind};
 use git::{Change, Kind, Repo};
+use highlight::Lang;
 use theme::*;
 use tree::Row;
 
@@ -37,6 +40,8 @@ struct App {
     sel: usize,
     focus: Focus,
     diff: Vec<DiffLine>,
+    highlight: highlight::Cache,
+    hl_files: Vec<[Option<u64>; 2]>,
     scroll: usize,
     page: usize,
     pending_g: bool,
@@ -57,6 +62,8 @@ impl App {
             sel: 0,
             focus: Focus::Tree,
             diff: Vec::new(),
+            highlight: highlight::Cache::new(),
+            hl_files: Vec::new(),
             scroll: 0,
             page: 20,
             pending_g: false,
@@ -90,6 +97,8 @@ impl App {
 
     fn load_diff(&mut self) {
         self.diff.clear();
+        self.hl_files.clear();
+        self.highlight.next_generation();
         self.scroll = 0;
         let Some(row) = self.rows.get(self.sel) else { return };
         let files: Vec<usize> = match row.change {
@@ -132,9 +141,19 @@ impl App {
                 } else {
                     (self.repo.index_blob(&change.path), self.repo.worktree_blob(&change.path))
                 };
-                diff::lines(&old.unwrap_or_default(), &new.unwrap_or_default(), &mut self.diff);
+                let (old, new) = (old.unwrap_or_default(), new.unwrap_or_default());
+                let lang = Lang::detect(&change.path);
+                let keys = [&old, &new].map(|src| self.highlight.request(lang, src));
+                self.hl_files.push(keys);
+                diff::lines(&old, &new, self.hl_files.len() - 1, &mut self.diff);
             }
         }
+    }
+
+    fn line_highlights(&self, line: &DiffLine) -> Option<&[(usize, usize, Style)]> {
+        let (new, index) = line.source_line()?;
+        let key = self.hl_files.get(line.file)?[new as usize]?;
+        Some(self.highlight.get(key)?.get(index)?.as_slice())
     }
 
     fn select(&mut self, i: usize) {
@@ -264,11 +283,14 @@ fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> Result<()> {
         if once {
             break;
         }
-        match event::read()? {
-            Event::Key(key) if key.kind != KeyEventKind::Release => app.key(key),
-            Event::FocusGained => app.refresh(),
-            _ => {}
+        if !app.highlight.is_pending() || event::poll(Duration::from_millis(10))? {
+            match event::read()? {
+                Event::Key(key) if key.kind != KeyEventKind::Release => app.key(key),
+                Event::FocusGained => app.refresh(),
+                _ => {}
+            }
         }
+        app.highlight.drain();
     }
     Ok(())
 }
@@ -377,21 +399,52 @@ fn draw_diff(f: &mut Frame, app: &App, area: Rect) {
             LineKind::File | LineKind::Info =>Line::styled(l.text.as_str(), Style::new().fg(TX2)),
             LineKind::Hunk => Line::styled(l.text.as_str(), Style::new().fg(TX2)),
             LineKind::Context | LineKind::Add | LineKind::Del => {
-                let (sign, fg, bg) = match l.kind {
-                    LineKind::Add => ("+", GREEN, ADD_BG),
-                    LineKind::Del => ("-", RED, DEL_BG),
-                    _ => (" ", TX, Color::Reset),
+                let (sign, fg, bg, word_bg) = match l.kind {
+                    LineKind::Add => ("+", GREEN, ADD_BG, ADD_WORD_BG),
+                    LineKind::Del => ("-", RED, DEL_BG, DEL_WORD_BG),
+                    _ => (" ", TX, Color::Reset, Color::Reset),
                 };
-                Line::from(vec![
+                let mut spans = vec![
                     Span::styled(format!("{} {} ", num(l.old), num(l.new)), Style::new().fg(TX2)),
                     Span::styled(sign, Style::new().fg(fg)),
-                    Span::styled(l.text.as_str(), Style::new().fg(TX)),
-                ])
-                .style(Style::new().bg(bg))
+                ];
+                spans.extend(code_spans(&l.text, app.line_highlights(l).unwrap_or_default(), l.emph.as_ref(), word_bg));
+                Line::from(spans).style(Style::new().bg(bg))
             }
         })
         .collect();
     f.render_widget(Paragraph::new(lines), area);
+}
+
+fn code_spans<'a>(
+    text: &'a str,
+    highlights: &[(usize, usize, Style)],
+    emph: Option<&std::ops::Range<usize>>,
+    word_bg: Color,
+) -> Vec<Span<'a>> {
+    let mut cuts = vec![0, text.len()];
+    for &(start, end, _) in highlights {
+        cuts.extend([start, end]);
+    }
+    if let Some(r) = emph {
+        cuts.extend([r.start, r.end]);
+    }
+    cuts.retain(|&c| c <= text.len() && text.is_char_boundary(c));
+    cuts.sort_unstable();
+    cuts.dedup();
+    cuts.windows(2)
+        .map(|w| {
+            let (start, end) = (w[0], w[1]);
+            let style = highlights
+                .iter()
+                .rev()
+                .find(|(s, e, _)| *s <= start && end <= *e)
+                .map_or(Style::new().fg(TX), |(_, _, style)| *style);
+            let style = if emph.is_some_and(|r| r.start <= start && end <= r.end) { style.bg(word_bg) } else { style };
+            let piece = &text[start..end];
+            if piece.contains('\t') { Span::styled(piece.replace('\t', "    "), style) } else { Span::styled(piece, style) }
+        })
+        .collect()
 }
 
 fn draw_status(f: &mut Frame, app: &App, area: Rect) {
