@@ -89,7 +89,7 @@ perl -e '
   my @rows = map { [split] } grep { /\S/ } <STDIN>;
   for my $i (0 .. $#rows) {
     my $d = $i < $#rows ? $rows[$i + 1][0] - $rows[$i][0] : 1.5;
-    print "file \x27$rows[$i][1]\x27\nduration $d\n";
+    print "file \x27$rows[$i][1]\x27\nduration ", $d / 2, "\n";
   }
   print "file \x27$rows[-1][1]\x27\n";
 ' < "$frames/times" > "$frames/list"
