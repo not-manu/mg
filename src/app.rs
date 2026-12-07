@@ -257,15 +257,40 @@ impl App {
             }
             (View::Log, None) => {
                 let Some(commit) = self.log.selected() else { return };
-                let header = format!("{}  {}  {}", commit.short, commit.author, ago(commit.time));
-                let message: Vec<String> = commit.message.lines().map(String::from).collect();
-                self.diff.push(DiffLine::plain(LineKind::Info, header));
-                self.diff.push(DiffLine::plain(LineKind::Info, ""));
-                for line in message {
-                    self.diff.push(DiffLine::plain(LineKind::Message, line));
-                }
+                let mut header = vec![
+                    DiffLine::plain(LineKind::Title, format!("commit {}", commit.id)),
+                    DiffLine::plain(LineKind::Info, format!("Author: {} <{}>", commit.author, commit.email)),
+                    DiffLine::plain(LineKind::Info, format!("Date:   {}  ({})", date(commit.time, commit.offset), ago(commit.time))),
+                    DiffLine::plain(LineKind::Info, ""),
+                ];
+                header.extend(commit.message.lines().map(|l| DiffLine::plain(LineKind::Message, format!("    {l}"))));
+                self.diff.extend(header);
+                let start = self.diff.len();
                 let changes = self.commit_changes();
-                self.push_section(None, changes, Source::Commit, true);
+                let stats = self.push_section(None, changes, Source::Commit, true);
+                let (adds, dels) = stats.iter().fold((0, 0), |(a, d), s| (a + s.1, d + s.2));
+                let mut block = vec![DiffLine::plain(LineKind::Info, "")];
+                let width = stats.iter().map(|s| s.0.chars().count()).max().unwrap_or(0);
+                let most = stats.iter().map(|s| s.1 + s.2).max().unwrap_or(0).max(1);
+                let digits = most.to_string().len();
+                let scale = |n: u32| if most <= 40 { n } else { (n * 40).div_ceil(most) };
+                block.extend(stats.iter().map(|(label, a, d)| DiffLine {
+                    old: Some(scale(*a)),
+                    new: Some(scale(*d)),
+                    ..DiffLine::plain(LineKind::Stat, format!(" {label:<width$} | {:>digits$} ", a + d))
+                }));
+                let files = stats.len();
+                let plural = |n: u32, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+                block.push(DiffLine::plain(
+                    LineKind::Info,
+                    format!(
+                        "{}, {}(+), {}(-)",
+                        plural(files as u32, "file changed", "files changed"),
+                        plural(adds, "insertion", "insertions"),
+                        plural(dels, "deletion", "deletions")
+                    ),
+                ));
+                self.diff.splice(start..start, block);
             }
         }
     }
@@ -278,9 +303,10 @@ impl App {
         }
     }
 
-    fn push_section(&mut self, title: Option<&str>, changes: Vec<Change>, source: Source, headers: bool) {
+    fn push_section(&mut self, title: Option<&str>, changes: Vec<Change>, source: Source, headers: bool) -> Vec<(String, u32, u32)> {
+        let mut stats = Vec::new();
         if changes.is_empty() {
-            return;
+            return stats;
         }
         if let Some(title) = title {
             if !self.diff.is_empty() {
@@ -298,6 +324,8 @@ impl App {
                 self.diff.push(DiffLine::plain(LineKind::Info, ""));
                 self.diff.push(DiffLine::plain(LineKind::File, change.label()));
             }
+            let header = self.diff.len().checked_sub(1).filter(|_| headers);
+            let body = self.diff.len();
             let path = &change.path;
             let (old, new) = match source {
                 Source::Staged => (self.repo.head_blob(path), self.repo.index_blob(path)),
@@ -309,7 +337,15 @@ impl App {
             let keys = [&old, &new].map(|src| self.highlight.request(lang, src));
             self.hl_files.push(keys);
             diff::lines(&old, &new, self.hl_files.len() - 1, &mut self.diff);
+            let count = |kind| self.diff[body..].iter().filter(|l| l.kind == kind).count() as u32;
+            let (adds, dels) = (count(LineKind::Add), count(LineKind::Del));
+            if let Some(i) = header {
+                self.diff[i].old = Some(adds);
+                self.diff[i].new = Some(dels);
+            }
+            stats.push((change.label(), adds, dels));
         }
+        stats
     }
 
     pub fn line_highlights(&self, line: &DiffLine) -> Option<&[(usize, usize, Style)]> {
@@ -595,4 +631,29 @@ pub fn ago(time: i64) -> String {
         2592000..31536000 => format!("{}mo", s / 2592000),
         _ => format!("{}y", s / 31536000),
     }
+}
+
+pub fn date(time: i64, offset: i32) -> String {
+    let local = time + offset as i64;
+    let (days, secs) = (local.div_euclid(86400), local.rem_euclid(86400));
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let sign = if offset < 0 { '-' } else { '+' };
+    let off = offset.unsigned_abs() / 60;
+    format!(
+        "{} {day} {year} {:02}:{:02}  {sign}{:02}{:02}",
+        MONTHS[month as usize - 1],
+        secs / 3600,
+        secs % 3600 / 60,
+        off / 60,
+        off % 60
+    )
 }

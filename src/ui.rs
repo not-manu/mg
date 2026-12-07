@@ -254,7 +254,20 @@ fn draw_diff(f: &mut Frame, app: &App, area: Rect) {
         .map(|l| match l.kind {
             LineKind::Title => Line::styled(l.text.as_str(), Style::new().fg(TX2).add_modifier(Modifier::BOLD)),
             LineKind::Message => Line::styled(l.text.as_str(), Style::new().fg(TX)),
-            LineKind::File | LineKind::Info | LineKind::Hunk => Line::styled(l.text.as_str(), Style::new().fg(TX2)),
+            LineKind::File => {
+                let mut spans = vec![Span::styled(l.text.as_str(), Style::new().fg(BLUE).add_modifier(Modifier::BOLD))];
+                if let (Some(a), Some(d)) = (l.old, l.new) {
+                    spans.push(Span::styled(format!("  +{a}"), Style::new().fg(GREEN)));
+                    spans.push(Span::styled(format!(" -{d}"), Style::new().fg(RED)));
+                }
+                Line::from(spans)
+            }
+            LineKind::Stat => Line::from(vec![
+                Span::styled(l.text.as_str(), Style::new().fg(TX)),
+                Span::styled("+".repeat(l.old.unwrap_or(0) as usize), Style::new().fg(GREEN)),
+                Span::styled("-".repeat(l.new.unwrap_or(0) as usize), Style::new().fg(RED)),
+            ]),
+            LineKind::Info | LineKind::Hunk => Line::styled(l.text.as_str(), Style::new().fg(TX2)),
             LineKind::Context | LineKind::Add | LineKind::Del => {
                 let (sign, fg, bg, word_bg) = match l.kind {
                     LineKind::Add => ("+", GREEN, ADD_BG, ADD_WORD_BG),

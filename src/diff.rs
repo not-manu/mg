@@ -9,6 +9,7 @@ pub enum LineKind {
     Title,
     Message,
     File,
+    Stat,
     Hunk,
     Context,
     Add,

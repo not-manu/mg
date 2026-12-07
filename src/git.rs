@@ -74,6 +74,7 @@ pub struct Commit {
     pub author: String,
     pub email: String,
     pub time: i64,
+    pub offset: i32,
     pub sync: Sync,
     pub parents: Vec<gix::ObjectId>,
 }
@@ -388,6 +389,7 @@ echo $? > \"$1/exit.tmp\" && mv \"$1/exit.tmp\" \"$1/exit\"
                 email: author.email.to_str_lossy().into_owned(),
                 parents: commit.parent_ids().map(|p| p.detach()).collect(),
                 time: author.time()?.seconds,
+                offset: author.time()?.offset,
                 sync: match (&unmerged, &unpushed) {
                     (Some(unmerged), _) if !unmerged.contains(&commit.id) => Sync::Merged,
                     (_, Some(unpushed)) if !unpushed.contains(&commit.id) => Sync::Pushed,
