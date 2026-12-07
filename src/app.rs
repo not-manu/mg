@@ -73,6 +73,7 @@ pub struct App {
     pending_g: bool,
     pub error: Option<String>,
     pub popup: Option<Popup>,
+    pub job: Option<(&'static str, std::thread::JoinHandle<anyhow::Result<()>>)>,
     pub quit: bool,
 }
 
@@ -97,6 +98,7 @@ impl App {
             pending_g: false,
             error: None,
             popup: None,
+            job: None,
             quit: false,
         };
         app.refresh();
@@ -461,6 +463,25 @@ impl App {
         }
     }
 
+    fn start_job(&mut self, name: &'static str, start: fn(&Repo) -> std::thread::JoinHandle<anyhow::Result<()>>) {
+        if self.job.is_none() {
+            self.job = Some((name, start(&self.repo)));
+        }
+    }
+
+    pub fn poll_job(&mut self) {
+        if !self.job.as_ref().is_some_and(|(_, handle)| handle.is_finished()) {
+            return;
+        }
+        let Some((_, handle)) = self.job.take() else { return };
+        match handle.join() {
+            Ok(Err(e)) => self.error = Some(e.to_string()),
+            Err(_) => self.error = Some("git crashed".to_string()),
+            Ok(Ok(())) => {}
+        }
+        self.refresh();
+    }
+
     pub fn key(&mut self, key: KeyEvent) {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let half = (self.page / 2).max(1) as isize;
@@ -498,6 +519,8 @@ impl App {
             KeyCode::Char(' ') => self.toggle_stage(false),
             KeyCode::Char('a') => self.toggle_stage(true),
             KeyCode::Char('r') => self.refresh(),
+            KeyCode::Char('P') => self.start_job("pushing", Repo::push),
+            KeyCode::Char('p') => self.start_job("pulling", Repo::pull),
             _ => {}
         }
     }

@@ -183,18 +183,20 @@ impl Repo {
     }
 
     fn git(&self, args: &[&str]) -> Result<()> {
-        let out = std::process::Command::new("git")
-            .arg("-C")
-            .arg(self.workdir())
-            .args(args)
-            .stdin(std::process::Stdio::null())
-            .output()?;
-        if !out.status.success() {
-            let err = String::from_utf8_lossy(&out.stderr);
-            let err = err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("git failed");
-            anyhow::bail!("{}", err.trim());
-        }
-        Ok(())
+        run_git(&self.workdir(), args)
+    }
+
+    pub fn push(&self) -> std::thread::JoinHandle<Result<()>> {
+        let dir = self.workdir();
+        std::thread::spawn(move || match run_git(&dir, &["rev-parse", "--abbrev-ref", "@{u}"]) {
+            Ok(()) => run_git(&dir, &["push", "--quiet"]),
+            Err(_) => run_git(&dir, &["push", "--quiet", "--set-upstream", "origin", "HEAD"]),
+        })
+    }
+
+    pub fn pull(&self) -> std::thread::JoinHandle<Result<()>> {
+        let dir = self.workdir();
+        std::thread::spawn(move || run_git(&dir, &["pull", "--quiet"]))
     }
 
     pub fn commit(&self, message: &str) -> Result<()> {
@@ -383,4 +385,25 @@ fn tree_kind(change: &gix::diff::index::Change) -> Kind {
         ChangeRef::Deletion { .. } => Kind::Deleted,
         _ => Kind::Modified,
     }
+}
+
+fn run_git(dir: &std::path::Path, args: &[&str]) -> Result<()> {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(std::process::Stdio::null())
+        .output()?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        let mut lines = err.lines().map(str::trim).filter(|l| !l.is_empty());
+        let err = lines
+            .clone()
+            .find(|l| l.starts_with("error:") || l.starts_with("fatal:") || l.starts_with("! "))
+            .or_else(|| lines.next_back())
+            .unwrap_or("git failed");
+        anyhow::bail!("{}", err.trim());
+    }
+    Ok(())
 }

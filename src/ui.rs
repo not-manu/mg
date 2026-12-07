@@ -341,14 +341,15 @@ pub fn draw_popup(f: &mut Frame, popup: &Popup, error: Option<&str>, screen: Rec
 fn draw_hints(f: &mut Frame, app: &App, area: Rect) {
     let right = format!("{}@{} ", app.name, app.branch);
     let hints: &[(&str, &str)] = match (app.view, app.log.open.is_some()) {
-        (View::Status, _) => &[("space", "stage"), ("a", "all"), ("c", "commit"), ("d", "discard"), ("tab", "panel"), ("0", "diff"), ("q", "quit")],
+        (View::Status, _) => &[("space", "stage"), ("a", "all"), ("c", "commit"), ("d", "discard"), ("p", "pull"), ("P", "push"), ("tab", "panel"), ("0", "diff"), ("q", "quit")],
         (View::Branches, _) => &[("space", "checkout"), ("tab", "panel"), ("0", "diff"), ("q", "quit")],
         (View::Log, false) => &[("enter", "files"), ("tab", "panel"), ("0", "diff"), ("q", "quit")],
         (View::Log, true) => &[("esc", "commits"), ("tab", "panel"), ("0", "diff"), ("q", "quit")],
     };
-    let left = match &app.error {
-        Some(e) => Line::styled(format!(" {e}"), Style::new().fg(RED)),
-        None => Line::from(hint_spans(hints)),
+    let left = match (&app.error, &app.job) {
+        (_, Some((job, _))) => Line::styled(format!(" {job}..."), Style::new().fg(TX2)),
+        (Some(e), _) => Line::styled(format!(" {e}"), Style::new().fg(RED)),
+        (None, _) => Line::from(hint_spans(hints)),
     };
     let [l, r] = Layout::horizontal([Constraint::Fill(1), Constraint::Length(right.len() as u16)]).areas(area);
     f.render_widget(Paragraph::new(left), l);
