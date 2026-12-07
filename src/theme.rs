@@ -8,7 +8,6 @@ const fn hex(v: u32) -> Color {
 
 pub const TX: Color = hex(0xCECDC3);
 pub const TX2: Color = hex(0x878580);
-pub const TX3: Color = hex(0x575653);
 pub const GREY: Color = hex(0x6F6E69);
 pub const UI: Color = hex(0x282726);
 pub const UI_FAINT: Color = hex(0x1C1B1A);
@@ -29,85 +28,89 @@ pub fn kind(kind: Kind) -> Color {
     }
 }
 
-fn group(name: &str) -> Option<u32> {
-    Some(match name {
-        "rust" => 0xD34516,
-        "cloudflare" => 0xFF5F08,
-        "react" => 0x58C4DC,
-        "typescript" => 0x3178C6,
-        "javascript" => 0xF7DF1E,
-        "python" => 0x5A9FD4,
-        "go" => 0x00ACD7,
-        "lua" => 0x6F6FE0,
-        "css" => 0x9966CC,
-        "html" => 0xE44D26,
-        "astro" => 0xF041FF,
-        "svelte" => 0xFF3E00,
-        "vue" => 0x42B883,
-        "bash" => 0x4DA825,
-        "zig" => 0xF7A41D,
-        "swift" => 0xF05138,
-        "kotlin" => 0x7F52FF,
-        "ruby" => 0xCC342D,
-        "nix" => 0x7EBAE4,
-        "cpp" => 0x659AD2,
-        "latex" => 0x008080,
-        "glsl" => 0x5586A4,
-        "docker" => 0x6172FF,
-        "data" => 0xCE5D97,
-        "sql" => 0x3AA99F,
-        "text" => 0x878580,
-        "markdown" => 0xA699D0,
-        "dim" => 0x575653,
-        "image" => 0xDA702C,
-        "document" => 0x8B7EC8,
-        "media" => 0x5ABDAC,
-        _ => return None,
-    })
-}
+const COLORS: &[(&str, u32)] = &[
+    ("rust", 0xBC5215),
+    ("cloudflare", 0xFF5F08),
+    ("react", 0x58C4DC),
+    ("typescript", 0x3178C6),
+    ("javascript", 0xEC8B49),
+    ("python", 0x5A9FD4),
+    ("go", 0x00ACD7),
+    ("lua", 0x6F6FE0),
+    ("css", 0x9966CC),
+    ("html", 0xCB6120),
+    ("astro", 0xF041FF),
+    ("svelte", 0xB74583),
+    ("vue", 0x24837B),
+    ("bash", 0x2F968D),
+    ("zig", 0xF9AE77),
+    ("swift", 0xE47DA8),
+    ("kotlin", 0x7F52FF),
+    ("ruby", 0xA02F6F),
+    ("nix", 0x7EBAE4),
+    ("cpp", 0x659AD2),
+    ("latex", 0x008080),
+    ("glsl", 0x5586A4),
+    ("docker", 0x6172FF),
+    ("data", 0xCE5D97),
+    ("sql", 0x3AA99F),
+    ("text", 0x878580),
+    ("markdown", 0xA699D0),
+    ("dim", 0x575653),
+    ("image", 0xDA702C),
+    ("document", 0x8B7EC8),
+    ("media", 0x5ABDAC),
+];
 
-fn by_ext(ext: &str) -> &'static str {
-    match ext {
-        "rs" => "rust",
-        "ts" | "mts" | "cts" => "typescript",
-        "tsx" | "jsx" => "react",
-        "js" | "mjs" | "cjs" => "javascript",
-        "py" | "pyi" => "python",
-        "go" => "go",
-        "lua" => "lua",
-        "css" | "scss" => "css",
-        "html" => "html",
-        "astro" => "astro",
-        "svelte" => "svelte",
-        "vue" => "vue",
-        "sh" | "bash" | "zsh" => "bash",
-        "zig" => "zig",
-        "swift" => "swift",
-        "kt" | "kts" => "kotlin",
-        "rb" => "ruby",
-        "nix" => "nix",
-        "cpp" | "cc" | "hpp" => "cpp",
-        "tex" | "sty" | "cls" => "latex",
-        "glsl" | "vert" | "frag" => "glsl",
-        "json" | "jsonc" | "toml" | "yaml" | "yml" | "csv" | "tsv" => "data",
-        "md" | "mdx" => "markdown",
-        "txt" | "ttf" | "otf" | "woff" | "woff2" => "text",
-        "lock" | "zip" | "tar" | "gz" | "tgz" | "xz" | "7z" | "dmg" => "dim",
-        "sql" => "sql",
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "avif" | "ico" | "bmp" | "tiff" | "heic" | "svg" | "aseprite"
-        | "ase" | "psd" | "fig" | "blend" => "image",
-        "pdf" | "docx" | "pptx" | "xlsx" | "epub" => "document",
-        "mp4" | "mov" | "mkv" | "webm" | "mp3" | "wav" | "flac" | "ogg" | "m4a" => "media",
-        _ => "",
-    }
-}
+const BY_EXT: &[(&str, &str)] = &[
+    ("rs", "rust"),
+    ("ts", "typescript"), ("mts", "typescript"), ("cts", "typescript"),
+    ("tsx", "react"), ("jsx", "react"),
+    ("js", "javascript"), ("mjs", "javascript"), ("cjs", "javascript"),
+    ("py", "python"), ("pyi", "python"),
+    ("go", "go"),
+    ("lua", "lua"),
+    ("css", "css"), ("scss", "css"),
+    ("html", "html"),
+    ("astro", "astro"),
+    ("svelte", "svelte"),
+    ("vue", "vue"),
+    ("sh", "bash"), ("bash", "bash"), ("zsh", "bash"),
+    ("zig", "zig"),
+    ("swift", "swift"),
+    ("kt", "kotlin"), ("kts", "kotlin"),
+    ("rb", "ruby"),
+    ("nix", "nix"),
+    ("c", "c"), ("h", "c"),
+    ("cpp", "cpp"), ("cc", "cpp"), ("hpp", "cpp"),
+    ("java", "java"),
+    ("tex", "latex"), ("sty", "latex"), ("cls", "latex"),
+    ("glsl", "glsl"), ("vert", "glsl"), ("frag", "glsl"),
+    ("json", "data"), ("jsonc", "data"), ("toml", "data"), ("yaml", "data"), ("yml", "data"),
+    ("md", "markdown"), ("mdx", "markdown"), ("txt", "text"),
+    ("lock", "dim"),
+    ("sql", "sql"),
+    ("png", "image"), ("jpg", "image"), ("jpeg", "image"), ("gif", "image"), ("webp", "image"), ("avif", "image"),
+    ("ico", "image"), ("bmp", "image"), ("tiff", "image"), ("heic", "image"), ("svg", "image"),
+    ("aseprite", "image"), ("ase", "image"), ("psd", "image"), ("fig", "image"), ("blend", "image"),
+    ("pdf", "document"), ("docx", "document"), ("pptx", "document"), ("xlsx", "document"), ("epub", "document"),
+    ("csv", "data"), ("tsv", "data"),
+    ("mp4", "media"), ("mov", "media"), ("mkv", "media"), ("webm", "media"),
+    ("mp3", "media"), ("wav", "media"), ("flac", "media"), ("ogg", "media"), ("m4a", "media"),
+    ("zip", "dim"), ("tar", "dim"), ("gz", "dim"), ("tgz", "dim"), ("xz", "dim"), ("7z", "dim"), ("dmg", "dim"),
+    ("ttf", "text"), ("otf", "text"), ("woff", "text"), ("woff2", "text"),
+];
 
-fn by_name(name: &str) -> Option<&'static str> {
-    match name {
-        "wrangler.jsonc" | "wrangler.json" | "wrangler.toml" | "worker-configuration.d.ts" => Some("cloudflare"),
-        "Dockerfile" => Some("docker"),
-        _ => None,
-    }
+const BY_NAME: &[(&str, &str)] = &[
+    ("wrangler.jsonc", "cloudflare"),
+    ("wrangler.json", "cloudflare"),
+    ("wrangler.toml", "cloudflare"),
+    ("worker-configuration.d.ts", "cloudflare"),
+    ("Dockerfile", "docker"),
+];
+
+fn lookup<'a>(table: &[(&str, &'a str)], key: &str) -> Option<&'a str> {
+    table.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
 }
 
 pub fn ext_span(name: &str) -> Option<(usize, Color)> {
@@ -116,8 +119,41 @@ pub fn ext_span(name: &str) -> Option<(usize, Color)> {
     } else {
         name.rfind('.').filter(|&i| i > 0)
     };
-    let key = by_name(name)
-        .or_else(|| ext_start.map(|i| by_ext(name[i..].rsplit('.').next().unwrap_or_default())).filter(|k| !k.is_empty()))
+    let key = lookup(BY_NAME, name)
+        .or_else(|| ext_start.and_then(|i| lookup(BY_EXT, name[i..].rsplit('.').next()?)))
         .or_else(|| name.starts_with('.').then_some("text"))?;
-    Some((ext_start.unwrap_or(0), hex(group(key)?)))
+    let color = COLORS.iter().find(|(k, _)| *k == key)?.1;
+    Some((ext_start.unwrap_or(0), hex(color)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pairs(lua: &str, table: &str) -> Vec<(String, String)> {
+        let start = lua.find(&format!("local {table} = {{")).expect("table in ext.lua");
+        let body = &lua[start..start + lua[start..].find("\n}").expect("table end")];
+        body.lines()
+            .skip(1)
+            .flat_map(|line| line.split(','))
+            .filter_map(|pair| {
+                let (k, v) = pair.split_once('=')?;
+                let k = k.trim().trim_start_matches("[\"").trim_end_matches("\"]");
+                let v = v.split("--").next()?.trim().trim_matches('"');
+                (!k.is_empty()).then(|| (k.to_string(), v.to_string()))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn matches_dotfiles_ext_lua() {
+        let Some(home) = std::env::var_os("HOME") else { return };
+        let path = std::path::Path::new(&home).join(".dotfiles/config/nvim-lean/lua/ext.lua");
+        let Ok(lua) = std::fs::read_to_string(path) else { return };
+        let colors: Vec<_> = COLORS.iter().map(|(k, v)| (k.to_string(), format!("#{v:06X}"))).collect();
+        let owned = |t: &[(&str, &str)]| t.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<Vec<_>>();
+        assert_eq!(pairs(&lua, "colors"), colors);
+        assert_eq!(pairs(&lua, "by_ext"), owned(BY_EXT));
+        assert_eq!(pairs(&lua, "by_name"), owned(BY_NAME));
+    }
 }

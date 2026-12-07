@@ -265,7 +265,7 @@ fn row_width(row: &Row) -> usize {
 fn draw_tree(f: &mut Frame, app: &App, area: Rect) {
     let area = Rect { y: area.y + 1, height: area.height.saturating_sub(1), ..area };
     if app.rows.is_empty() {
-        f.render_widget(Paragraph::new(Line::styled("  clean", Style::new().fg(TX3))), area);
+        f.render_widget(Paragraph::new(Line::styled("  clean", Style::new().fg(TX2))), area);
         return;
     }
     let height = area.height as usize;
@@ -298,18 +298,13 @@ fn tree_line<'a>(row: &'a Row, changes: &[Change], width: usize) -> Line<'a> {
         }
         Some(i) => {
             let change = &changes[i];
-            let fg = match (change.staged, change.unstaged) {
-                (_, Some(k)) => theme::kind(k),
-                (Some(k), None) => theme::kind(k),
-                (None, None) => TX,
-            };
             spans.push(Span::raw("  "));
             match theme::ext_span(&row.name) {
                 Some((start, ext_fg)) => {
-                    spans.push(Span::styled(&row.name[..start], Style::new().fg(fg)));
+                    spans.push(Span::styled(&row.name[..start], Style::new().fg(TX)));
                     spans.push(Span::styled(&row.name[start..], Style::new().fg(ext_fg)));
                 }
-                None => spans.push(Span::styled(row.name.as_str(), Style::new().fg(fg))),
+                None => spans.push(Span::styled(row.name.as_str(), Style::new().fg(TX))),
             }
             let used: usize = spans.iter().map(|s| s.width()).sum();
             let pad = width.saturating_sub(used + 3);
@@ -317,7 +312,7 @@ fn tree_line<'a>(row: &'a Row, changes: &[Change], width: usize) -> Line<'a> {
             let x = change.staged.map_or(' ', |k| k.letter());
             let y = change.unstaged.map_or(' ', |k| k.letter());
             spans.push(Span::styled(x.to_string(), Style::new().fg(GREEN)));
-            spans.push(Span::styled(y.to_string(), Style::new().fg(change.unstaged.map_or(TX3, theme::kind))));
+            spans.push(Span::styled(y.to_string(), Style::new().fg(change.unstaged.map_or(TX, theme::kind))));
         }
     }
     Line::from(spans)
@@ -325,7 +320,7 @@ fn tree_line<'a>(row: &'a Row, changes: &[Change], width: usize) -> Line<'a> {
 
 fn draw_diff(f: &mut Frame, app: &App, area: Rect) {
     let title = app.rows.get(app.sel).map(|r| r.path.as_str()).unwrap_or_default();
-    f.render_widget(Paragraph::new(Line::styled(title, Style::new().fg(TX3))), Rect { height: 1, ..area });
+    f.render_widget(Paragraph::new(Line::styled(title, Style::new().fg(TX2))), Rect { height: 1, ..area });
     let area = Rect { y: area.y + 1, height: area.height.saturating_sub(1), ..area };
     let num = |n: Option<u32>| n.map_or("    ".to_string(), |n| format!("{n:>4}"));
     let lines: Vec<Line> = app.diff[app.scroll.min(app.diff.len())..]
@@ -333,7 +328,7 @@ fn draw_diff(f: &mut Frame, app: &App, area: Rect) {
         .take(area.height as usize)
         .map(|l| match l.kind {
             LineKind::Title => Line::styled(l.text.as_str(), Style::new().fg(TX2).add_modifier(Modifier::BOLD)),
-            LineKind::Info => Line::styled(l.text.as_str(), Style::new().fg(TX3)),
+            LineKind::Info => Line::styled(l.text.as_str(), Style::new().fg(TX2)),
             LineKind::Hunk => Line::styled(l.text.as_str(), Style::new().fg(TX2)),
             LineKind::Context | LineKind::Add | LineKind::Del => {
                 let (sign, fg, bg) = match l.kind {
@@ -342,9 +337,9 @@ fn draw_diff(f: &mut Frame, app: &App, area: Rect) {
                     _ => (" ", TX, Color::Reset),
                 };
                 Line::from(vec![
-                    Span::styled(format!("{} {} ", num(l.old), num(l.new)), Style::new().fg(TX3)),
+                    Span::styled(format!("{} {} ", num(l.old), num(l.new)), Style::new().fg(TX2)),
                     Span::styled(sign, Style::new().fg(fg)),
-                    Span::styled(l.text.as_str(), Style::new().fg(if l.kind == LineKind::Context { TX } else { fg })),
+                    Span::styled(l.text.as_str(), Style::new().fg(TX)),
                 ])
                 .style(Style::new().bg(bg))
             }
@@ -356,10 +351,17 @@ fn draw_diff(f: &mut Frame, app: &App, area: Rect) {
 fn draw_status(f: &mut Frame, app: &App, area: Rect) {
     let right = format!("{}@{} ", app.name, app.branch);
     let left = match &app.error {
-        Some(e) => Span::styled(format!(" {e}"), Style::new().fg(RED)),
-        None => Span::styled(" space stage  a all  tab diff  q quit", Style::new().fg(TX3)),
+        Some(e) => Line::styled(format!(" {e}"), Style::new().fg(RED)),
+        None => Line::from(
+            [("space", "stage"), ("a", "all"), ("tab", "diff"), ("q", "quit")]
+                .iter()
+                .flat_map(|(key, action)| {
+                    [Span::styled(format!(" {key} "), Style::new().fg(TX)), Span::styled(format!("{action} "), Style::new().fg(TX2))]
+                })
+                .collect::<Vec<_>>(),
+        ),
     };
     let [l, r] = Layout::horizontal([Constraint::Fill(1), Constraint::Length(right.len() as u16)]).areas(area);
-    f.render_widget(Paragraph::new(Line::from(left)), l);
-    f.render_widget(Paragraph::new(Line::styled(right, Style::new().fg(TX3))), r);
+    f.render_widget(Paragraph::new(left), l);
+    f.render_widget(Paragraph::new(Line::styled(right, Style::new().fg(TX2))), r);
 }
