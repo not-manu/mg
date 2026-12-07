@@ -205,7 +205,8 @@ fn draw_commits(f: &mut Frame, app: &App, cursor: Color, area: Rect) {
         .enumerate()
         .map(|(i, c)| {
             let time = ago(c.time);
-            let room = width.saturating_sub(2 + c.short.len() + 6 + time.len() + 3);
+            let graph = app.log.graph.rows.get(top + i).map_or(&[][..], |r| r.as_slice());
+            let room = width.saturating_sub(2 + c.short.len() + 6 + graph.len() + 1 + time.len() + 3);
             let subject: String = c.subject.chars().take(room).collect();
             let pad = room.saturating_sub(subject.chars().count());
             let hash = match c.sync {
@@ -222,8 +223,10 @@ fn draw_commits(f: &mut Frame, app: &App, cursor: Color, area: Rect) {
                 Some(cells) => spans.extend(cells.map(|(s, fg)| Span::styled(s, Style::new().fg(fg)))),
                 None => spans.push(Span::styled(theme::initials(&c.author), Style::new().fg(theme::author_color(&c.author)))),
             }
+            spans.push(Span::raw("  "));
+            spans.extend(graph.iter().map(|&(ch, lane)| Span::styled(ch.to_string(), Style::new().fg(theme::lane_color(lane)))));
             spans.extend([
-                Span::raw("  "),
+                Span::raw(" "),
                 Span::styled(subject, Style::new().fg(TX)),
                 Span::raw(" ".repeat(pad + 1)),
                 Span::styled(time, Style::new().fg(TX2)),

@@ -29,6 +29,10 @@ pub const DEL_WORD_BG: Color = hex(0x3E1715);
 const AUTHORS: [u32; 10] =
     [0x4385BE, 0x3AA99F, 0x8B7EC8, 0xCE5D97, 0xDA702C, 0x92BFDB, 0x87D3C3, 0xC4B9E0, 0xF4A4C2, 0xF9AE77];
 
+pub fn lane_color(lane: usize) -> Color {
+    hex(AUTHORS[lane % AUTHORS.len()])
+}
+
 pub fn author_color(name: &str) -> Color {
     let hash = name.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
     hex(AUTHORS[(hash % AUTHORS.len() as u64) as usize])

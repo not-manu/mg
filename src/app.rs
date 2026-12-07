@@ -3,6 +3,7 @@ use ratatui::style::Style;
 
 use crate::avatar::Avatars;
 use crate::diff::{self, DiffLine, LineKind};
+use crate::graph::Graph;
 use crate::git::{Branch, Change, Commit, Push, Repo};
 use crate::highlight::{self, Lang};
 use crate::popup::{Action, Item, Outcome, Popup};
@@ -47,6 +48,7 @@ pub struct Log {
     pub loaded: bool,
     pub exhausted: bool,
     pub open: Option<TreeView>,
+    pub graph: Graph,
     changes: Option<(gix::ObjectId, Vec<Change>)>,
 }
 
@@ -131,6 +133,7 @@ impl App {
         let selected = self.log.selected().map(|c| c.id);
         let count = self.log.commits.len().max(LOG_PAGE);
         self.log.commits.clear();
+        self.log.graph.clear();
         self.log.exhausted = false;
         self.load_commits(count);
         if let Some(i) = selected.and_then(|id| self.log.commits.iter().position(|c| c.id == id)) {
@@ -144,6 +147,9 @@ impl App {
         match self.repo.log(None, self.log.commits.len(), count) {
             Ok(commits) => {
                 self.log.exhausted = commits.len() < count;
+                for c in &commits {
+                    self.log.graph.push(c.id, &c.parents);
+                }
                 self.log.commits.extend(commits);
             }
             Err(e) => {
