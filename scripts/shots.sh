@@ -6,99 +6,91 @@ work="$root/.tmp/shots"
 out="$root/docs/shots"
 mg="$root/target/release/mg"
 winid="$work/winid"
+frames="$work/frames"
 title=mgshot
 t() { tmux -L mgshot "$@"; }
 now() { perl -MTime::HiRes=time -e 'printf "%.3f", time'; }
 
-rm -rf "$work/raw"
-mkdir -p "$work/raw" "$out"
+rm -rf "$frames" "$work/stop"
+mkdir -p "$frames" "$out"
 cargo build --release -q --manifest-path "$root/Cargo.toml"
 swiftc -O -o "$winid" "$root/scripts/shots/winid.swift"
 sh "$root/scripts/shots/fixture.sh" "$work/dirty/ratatui"
-sh "$root/scripts/shots/fixture.sh" "$work/clean/ratatui" clean
 
-open_mg() {
-  t kill-server 2>/dev/null || true
-  open -na /Applications/Ghostty.app --args \
-    --title="$title" \
-    --window-decoration=none \
-    --window-width=150 \
-    --window-height=40 \
-    --custom-shader= \
-    --window-padding-x=0 \
-    --window-padding-y=0 \
-    --quit-after-last-window-closed=true \
-    --command="tmux -L mgshot -f /dev/null new-session -s s -c '$1' '$mg' \; set -g status off"
-  i=0
-  until id=$("$winid" "$title"); do
-    i=$((i + 1))
-    [ $i -lt 100 ] || { echo "ghostty window never showed up" >&2; exit 1; }
-    sleep 0.1
+t kill-server 2>/dev/null || true
+open -na /Applications/Ghostty.app --args \
+  --title="$title" \
+  --window-decoration=none \
+  --window-width=150 \
+  --window-height=40 \
+  --custom-shader= \
+  --window-padding-x=0 \
+  --window-padding-y=0 \
+  --quit-after-last-window-closed=true \
+  --command="tmux -L mgshot -f /dev/null new-session -s s -c '$work/dirty/ratatui' '$mg' \; set -g status off"
+i=0
+until id=$("$winid" "$title"); do
+  i=$((i + 1))
+  [ $i -lt 100 ] || { echo "ghostty window never showed up" >&2; exit 1; }
+  sleep 0.1
+done
+sleep 2
+t send-keys -t s g g
+sleep 0.5
+
+(
+  n=0
+  while [ ! -f "$work/stop" ]; do
+    n=$((n + 1))
+    f="$frames/$(printf %04d $n).png"
+    screencapture -x -o -l "$id" "$f"
+    echo "$(now) $f" >> "$frames/times"
   done
-  sleep 2
-}
+) &
+recorder=$!
 
-close_mg() {
-  t kill-server 2>/dev/null || true
-  sleep 1
-}
-
-keys() {
+press() {
+  pause="$1"; shift
   for k in "$@"; do
     t send-keys -t s "$k"
-    sleep 0.15
+    sleep "$pause"
   done
-  sleep 1
 }
 
-pixels() {
-  size=$(magick identify -format "%w %h" "$1")
-  echo "$size $2" | perl -ne '/(\d+) (\d+) (\d+):(\d+):(\d+):(\d+)/ and printf "%dx%d+%d+%d", $5 * $1 / 150, $6 * $2 / 40, $3 * $1 / 150, $4 * $2 / 40'
-}
+sleep 1.5
+press 0.6 j j j
+sleep 1
+press 1.5 2
+press 0.6 j j j
+sleep 1
+press 1.2 3
+press 0.25 j j j j j j j j
+sleep 2
+press 1.5 Enter
+press 0.6 j j
+sleep 1
+press 1.5 Escape
 
-still() {
-  name="$1"; crop="$2"; repo="$3"; shift 3
-  open_mg "$repo"
-  [ $# -gt 0 ] && keys "$@"
-  screencapture -x -o -l "$id" "$work/full.png"
-  close_mg
-  magick "$work/full.png" -crop "$(pixels "$work/full.png" "$crop")" +repage "$work/raw/$name.png"
-  rm "$work/full.png"
-}
+touch "$work/stop"
+wait "$recorder"
+t kill-server 2>/dev/null || true
 
-animated() {
-  name="$1"; crop="$2"; repo="$3"; seconds="$4"
-  frames="$work/raw/$name-frames"
-  mkdir -p "$frames"
-  open_mg "$repo"
-  start=$(now)
-  n=0
-  while perl -e "exit(!($(now) - $start < $seconds))"; do
-    n=$((n + 1))
-    screencapture -x -o -l "$id" "$frames/$(printf %04d $n).png"
-    sleep 0.05
-  done
-  geometry=$(pixels "$frames/0001.png" "$crop")
-  fps=$(perl -e "printf '%.3f', $n / ($(now) - $start)")
-  close_mg
-  ffmpeg -loglevel error -threads 1 -y -framerate "$fps" -i "$frames/%04d.png" \
-    -filter_complex "[0:v]crop=$(echo "$geometry" | perl -ne '/(\d+)x(\d+)\+(\d+)\+(\d+)/ and print "$1:$2:$3:$4"'),split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=none" \
-    "$work/raw/$name.gif"
-  rm -rf "$frames"
-}
+perl -e '
+  my @rows = map { [split] } grep { /\S/ } <STDIN>;
+  for my $i (0 .. $#rows) {
+    my $d = $i < $#rows ? $rows[$i + 1][0] - $rows[$i][0] : 1.5;
+    print "file \x27$rows[$i][1]\x27\nduration $d\n";
+  }
+  print "file \x27$rows[-1][1]\x27\n";
+' < "$frames/times" > "$frames/list"
 
-still status 0:0:150:40 "$work/dirty/ratatui" g g
-still graph 46:0:104:24 "$work/dirty/ratatui" 2 g g
-still commit 46:0:104:24 "$work/dirty/ratatui" 3 g g j j j j j j j j
-animated clean 75:11:40:15 "$work/clean/ratatui" 4.6
+ffmpeg -loglevel error -threads 1 -y -f concat -safe 0 -i "$frames/list" \
+  -filter_complex "split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=none" \
+  -vsync vfr "$work/demo.gif"
 
-for f in "$work"/raw/*.png "$work"/raw/*.gif; do
-  base=$(basename "$f")
-  name=${base%.*}
-  ext=${base##*.}
-  hash=$(shasum -a 256 "$f" | cut -c1-8)
-  rm -f "$out/$name"-*."$ext"
-  mv "$f" "$out/$name-$hash.$ext"
-  perl -pi -e "s#docs/shots/$name-[0-9a-f]+\\.$ext#docs/shots/$name-$hash.$ext#g" "$root/README.md"
-  echo "docs/shots/$name-$hash.$ext"
-done
+hash=$(shasum -a 256 "$work/demo.gif" | cut -c1-8)
+rm -f "$out"/demo-*.gif
+mv "$work/demo.gif" "$out/demo-$hash.gif"
+perl -pi -e "s#docs/shots/demo-[0-9a-f]+\\.gif#docs/shots/demo-$hash.gif#g" "$root/README.md"
+rm -rf "$frames" "$work/stop"
+echo "docs/shots/demo-$hash.gif"
