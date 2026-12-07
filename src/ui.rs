@@ -241,6 +241,84 @@ fn commit_line<'a>(app: &'a App, c: &'a Commit, graph: Option<&'a Vec<(char, usi
     Line::from(spans)
 }
 
+const BAR: usize = 10;
+
+struct BranchCols {
+    name: usize,
+    files: usize,
+    add: usize,
+    del: usize,
+    most: u32,
+}
+
+impl BranchCols {
+    fn of(app: &App) -> Self {
+        let stats = || app.branch_log.iter().filter_map(|c| app.branch_stats.get(&c.id));
+        let digits = |n: u32| n.to_string().len() + 1;
+        BranchCols {
+            name: app.branch_log.iter().map(|c| who(c).0.chars().count() + who(c).1.len()).max().unwrap_or(0),
+            files: stats().map(|s| files_text(s.files).len()).max().unwrap_or(0),
+            add: stats().map(|s| digits(s.adds)).max().unwrap_or(0),
+            del: stats().map(|s| digits(s.dels)).max().unwrap_or(0),
+            most: stats().map(|s| s.adds + s.dels).max().unwrap_or(1).max(1),
+        }
+    }
+}
+
+fn files_text(n: u32) -> String {
+    if n == 1 { "1 file".into() } else { format!("{n} files") }
+}
+
+fn who(c: &Commit) -> (String, String) {
+    let co = c.message.lines().filter(|l| l.to_ascii_lowercase().starts_with("co-authored-by:")).count();
+    let name: String = c.author.chars().take(18).collect();
+    (name, if co > 0 { format!(" +{co}") } else { String::new() })
+}
+
+fn branch_row<'a>(app: &'a App, c: &'a Commit, row: Option<&'a Vec<(char, usize)>>, width: usize, cols: &BranchCols) -> Line<'a> {
+    let graph = row.map_or(&[][..], |r| r.as_slice());
+    let stat = app.branch_stats.get(&c.id);
+    let right = cols.name + 2 + cols.files + 2 + cols.add + 1 + cols.del + 2 + BAR + 2 + 3;
+    let left = 2 + c.short.len() + 2 + graph.len() + 1;
+    let Some(room) = width.checked_sub(left + right + 4).filter(|&r| r >= 24) else {
+        return commit_line(app, c, row, width);
+    };
+    let subject: String = c.subject.chars().take(room).collect();
+    let pad = room - subject.chars().count();
+    let (name, co) = who(c);
+    let name_pad = cols.name - name.chars().count() - co.len();
+    let mut spans = vec![Span::raw("  "), Span::styled(c.short.as_str(), Style::new().fg(sync_color(c.sync))), Span::raw("  ")];
+    spans.extend(graph.iter().map(|&(ch, lane)| Span::styled(ch.to_string(), Style::new().fg(theme::lane_color(lane)))));
+    spans.extend([
+        Span::raw(" "),
+        Span::styled(subject, Style::new().fg(TX)),
+        Span::raw(" ".repeat(pad + 4)),
+        Span::styled(name, Style::new().fg(theme::author_color(&c.author))),
+        Span::styled(co, Style::new().fg(TX2)),
+        Span::raw(" ".repeat(name_pad + 2)),
+    ]);
+    match stat {
+        Some(s) if s.files > 0 => {
+            let total = s.adds + s.dels;
+            let len = if total == 0 { 0 } else { ((BAR as f64) * (total as f64).ln_1p() / (cols.most as f64).ln_1p()).ceil() as usize };
+            let green = if total == 0 { 0 } else { (len * s.adds as usize).div_ceil(total as usize).min(len) };
+            spans.extend([
+                Span::styled(format!("{:<w$}", files_text(s.files), w = cols.files), Style::new().fg(TX2)),
+                Span::styled(format!("  {:>w$}", format!("+{}", s.adds), w = cols.add), Style::new().fg(if s.adds > 0 { GREEN } else { TX2 })),
+                Span::styled(format!(" {:>w$}", format!("-{}", s.dels), w = cols.del), Style::new().fg(if s.dels > 0 { RED } else { TX2 })),
+                Span::raw("  "),
+                Span::styled("━".repeat(green), Style::new().fg(GREEN)),
+                Span::styled("━".repeat(len - green), Style::new().fg(RED)),
+                Span::styled("─".repeat(BAR - len), Style::new().fg(UI)),
+            ]);
+        }
+        Some(_) => spans.push(Span::styled(format!("{:<w$}", "merge", w = cols.files + 2 + cols.add + 1 + cols.del + 2 + BAR), Style::new().fg(TX2))),
+        None => spans.push(Span::raw(" ".repeat(cols.files + 2 + cols.add + 1 + cols.del + 2 + BAR))),
+    }
+    spans.push(Span::styled(format!("  {:>3}", ago(c.time)), Style::new().fg(TX2)));
+    Line::from(spans)
+}
+
 fn branch_header(app: &App) -> Line<'_> {
     let Some(b) = app.branches.get(app.branch_sel) else { return Line::default() };
     let mut spans = vec![Span::styled(format!("  {}", b.name), Style::new().fg(BLUE).add_modifier(Modifier::BOLD))];
@@ -268,6 +346,7 @@ fn draw_diff(f: &mut Frame, app: &App, area: Rect) {
     let area = Rect { y: area.y + 1, height: area.height.saturating_sub(1), ..area };
     let num = |n: Option<u32>| n.map_or("    ".to_string(), |n| format!("{n:>4}"));
     let stats = StatWidths::of(&app.diff);
+    let cols = BranchCols::of(app);
     let lines: Vec<Line> = app.diff[app.scroll.min(app.diff.len())..]
         .iter()
         .take(area.height as usize)
@@ -293,7 +372,7 @@ fn draw_diff(f: &mut Frame, app: &App, area: Rect) {
             }
             LineKind::Branch => branch_header(app),
             LineKind::LogRow => match app.branch_log.get(l.file) {
-                Some(c) => commit_line(app, c, app.branch_graph.rows.get(l.file), area.width as usize),
+                Some(c) => branch_row(app, c, app.branch_graph.rows.get(l.file), area.width as usize, &cols),
                 None => Line::default(),
             },
             LineKind::Subject => Line::styled(l.text.as_str(), Style::new().fg(TX).add_modifier(Modifier::BOLD)),

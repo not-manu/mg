@@ -4,7 +4,7 @@ use ratatui::style::Style;
 use crate::avatar::Avatars;
 use crate::diff::{self, DiffLine, LineKind};
 use crate::graph::Graph;
-use crate::git::{Branch, Change, Commit, Push, Repo};
+use crate::git::{Branch, Change, Commit, Push, Repo, Shortstat};
 use crate::highlight::{self, Lang};
 use crate::popup::{Action, Item, Outcome, Popup};
 use crate::tree::{Nav, TreeView};
@@ -68,6 +68,8 @@ pub struct App {
     pub branch_sel: usize,
     pub branch_log: Vec<Commit>,
     pub branch_graph: Graph,
+    pub branch_stats: std::collections::HashMap<gix::ObjectId, Shortstat>,
+    stats_rx: Option<std::sync::mpsc::Receiver<Vec<(gix::ObjectId, Shortstat)>>>,
     pub log: Log,
     pub focus: Focus,
     pub diff: Vec<DiffLine>,
@@ -100,6 +102,8 @@ impl App {
             branch_sel: 0,
             branch_log: Vec::new(),
             branch_graph: Graph::default(),
+            branch_stats: Default::default(),
+            stats_rx: None,
             log: Log::default(),
             focus: Focus::List,
             diff: Vec::new(),
@@ -249,6 +253,9 @@ impl App {
                         for (i, c) in commits.iter().enumerate() {
                             self.branch_graph.push(c.id, &c.parents);
                             self.diff.push(DiffLine { file: i, ..DiffLine::plain(LineKind::LogRow, "") });
+                        }
+                        if commits.iter().any(|c| !self.branch_stats.contains_key(&c.id)) {
+                            self.stats_rx = Some(self.repo.shortstats(&branch.name, 200));
                         }
                         self.branch_log = commits;
                     }
@@ -553,7 +560,19 @@ impl App {
         was.is_some() && self.pushing.is_none()
     }
 
+    pub fn stats_pending(&self) -> bool {
+        self.stats_rx.is_some()
+    }
+
     pub fn poll_job(&mut self) {
+        match self.stats_rx.as_ref().map(|rx| rx.try_recv()) {
+            Some(Ok(stats)) => {
+                self.branch_stats.extend(stats);
+                self.stats_rx = None;
+            }
+            Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => self.stats_rx = None,
+            _ => {}
+        }
         if self.pushing.is_some() && self.check_push() {
             self.refresh();
         }

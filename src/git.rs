@@ -65,6 +65,13 @@ pub enum Push {
     Failed(String),
 }
 
+#[derive(Clone, Copy, Default)]
+pub struct Shortstat {
+    pub files: u32,
+    pub adds: u32,
+    pub dels: u32,
+}
+
 pub struct Commit {
     pub id: gix::ObjectId,
     pub short: String,
@@ -292,6 +299,33 @@ echo $? > \"$1/exit.tmp\" && mv \"$1/exit.tmp\" \"$1/exit\"
             self.repo.rev_walk([from]).with_hidden([hide]).all().map_or(0, |walk| walk.count())
         };
         Some((count(id, upstream), count(upstream, id)))
+    }
+
+    pub fn shortstats(&self, branch: &str, limit: usize) -> std::sync::mpsc::Receiver<Vec<(gix::ObjectId, Shortstat)>> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let dir = self.workdir();
+        let args = ["log", "--no-renames", "--format=%H", "--shortstat", &format!("-n{limit}"), branch].map(String::from);
+        std::thread::spawn(move || {
+            let Ok(out) = std::process::Command::new("git").arg("-C").arg(&dir).args(&args).output() else { return };
+            let mut stats = Vec::new();
+            for line in String::from_utf8_lossy(&out.stdout).lines() {
+                if let Ok(id) = gix::ObjectId::from_hex(line.as_bytes()) {
+                    stats.push((id, Shortstat::default()));
+                } else if let Some((_, stat)) = stats.last_mut() {
+                    for part in line.split(", ") {
+                        let n = part.trim().split(' ').next().and_then(|n| n.parse().ok()).unwrap_or(0);
+                        match part {
+                            p if p.contains("file") => stat.files = n,
+                            p if p.contains("insertion") => stat.adds = n,
+                            p if p.contains("deletion") => stat.dels = n,
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            let _ = tx.send(stats);
+        });
+        rx
     }
 
     pub fn pull(&self) -> std::thread::JoinHandle<Result<()>> {
