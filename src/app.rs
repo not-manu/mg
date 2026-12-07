@@ -76,7 +76,6 @@ pub struct App {
     pending_g: bool,
     pub error: Option<String>,
     pub popup: Option<Popup>,
-    pub help: bool,
     pub pushing: Option<String>,
     pub job: Option<(&'static str, std::thread::JoinHandle<anyhow::Result<()>>)>,
     pub quit: bool,
@@ -105,7 +104,6 @@ impl App {
             pending_g: false,
             error: None,
             popup: None,
-            help: false,
             job: None,
             pushing: None,
             quit: false,
@@ -529,9 +527,6 @@ impl App {
         if self.popup.is_some() {
             return self.popup_key(key);
         }
-        if std::mem::take(&mut self.help) && matches!(key.code, KeyCode::Esc | KeyCode::Char('?')) {
-            return;
-        }
         match key.code {
             KeyCode::Char('c') if ctrl => self.quit = true,
             KeyCode::Char('c') => self.start_commit(),
@@ -561,7 +556,6 @@ impl App {
             KeyCode::Char(' ') => self.toggle_stage(false),
             KeyCode::Char('a') => self.toggle_stage(true),
             KeyCode::Char('r') => self.refresh(),
-            KeyCode::Char('?') => self.help = true,
             KeyCode::Char('P') => self.push(),
             KeyCode::Char('p') => self.start_job("pulling", Repo::pull),
             _ => {}
