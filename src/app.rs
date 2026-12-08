@@ -2,6 +2,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::Style;
 
 use crate::avatar::Avatars;
+use crate::ci::{Ci, State};
 use crate::diff::{self, DiffLine, LineKind};
 use crate::graph::Graph;
 use crate::git::{Branch, Change, Commit, Push, Repo, Shortstat};
@@ -17,15 +18,11 @@ pub enum View {
     Status,
     Branches,
     Log,
+    Actions,
 }
 
 impl View {
-    pub const ALL: [View; 3] = [View::Status, View::Branches, View::Log];
-
-    fn cycle(self, forward: bool) -> View {
-        let i = View::ALL.iter().position(|v| *v == self).unwrap_or(0);
-        View::ALL[(i + if forward { 1 } else { View::ALL.len() - 1 }) % View::ALL.len()]
-    }
+    pub const ALL: [View; 4] = [View::Status, View::Branches, View::Log, View::Actions];
 }
 
 #[derive(PartialEq)]
@@ -72,6 +69,9 @@ pub struct App {
     pub branch_stats: std::collections::HashMap<gix::ObjectId, Shortstat>,
     stats_rx: Option<std::sync::mpsc::Receiver<Vec<(gix::ObjectId, Shortstat)>>>,
     pub log: Log,
+    pub ci: Ci,
+    pub ci_sel: usize,
+    pub tags: std::collections::HashMap<gix::ObjectId, Vec<String>>,
     pub focus: Focus,
     pub diff: Vec<DiffLine>,
     pub highlight: highlight::Cache,
@@ -96,6 +96,7 @@ impl App {
             name: repo.name(),
             branch: repo.branch(),
             github: repo.github(),
+            ci: Ci::new(repo.github(), repo.git_dir()),
             repo,
             view: View::Status,
             status: TreeView::default(),
@@ -107,6 +108,8 @@ impl App {
             branch_stats: Default::default(),
             stats_rx: None,
             log: Log::default(),
+            ci_sel: 0,
+            tags: Default::default(),
             focus: Focus::List,
             diff: Vec::new(),
             highlight: highlight::Cache::new(),
@@ -128,6 +131,8 @@ impl App {
 
     pub fn refresh(&mut self) {
         self.check_push();
+        self.ci.refresh(false);
+        self.tags = self.repo.tags();
         self.branch = self.repo.branch();
         match self.repo.status() {
             Ok(changes) => self.status.set_changes(changes),
@@ -172,8 +177,18 @@ impl App {
         self.log.loaded = true;
     }
 
+    pub fn views(&self) -> Vec<View> {
+        View::ALL.into_iter().filter(|v| *v != View::Actions || !self.ci.runs.is_empty()).collect()
+    }
+
+    fn cycle(&mut self, forward: bool) {
+        let views = self.views();
+        let i = views.iter().position(|v| *v == self.view).unwrap_or(0);
+        self.switch(views[(i + if forward { 1 } else { views.len() - 1 }) % views.len()]);
+    }
+
     fn switch(&mut self, view: View) {
-        if self.view == view {
+        if self.view == view || !self.views().contains(&view) {
             return;
         }
         self.view = view;
@@ -184,7 +199,7 @@ impl App {
     pub fn tree(&self) -> Option<&TreeView> {
         match self.view {
             View::Status => Some(&self.status),
-            View::Branches => None,
+            View::Branches | View::Actions => None,
             View::Log => self.log.open.as_ref(),
         }
     }
@@ -192,7 +207,7 @@ impl App {
     fn tree_mut(&mut self) -> Option<&mut TreeView> {
         match self.view {
             View::Status => Some(&mut self.status),
-            View::Branches => None,
+            View::Branches | View::Actions => None,
             View::Log => self.log.open.as_mut(),
         }
     }
@@ -254,6 +269,13 @@ impl App {
                 self.branch_done = false;
                 self.more_branch_log();
             }
+            (View::Actions, _) => {
+                let Some(run) = self.ci.runs.get(self.ci_sel) else { return };
+                let id = run.id;
+                self.diff.push(DiffLine::plain(LineKind::Subject, format!("  {}", run.title)));
+                self.diff.push(DiffLine::plain(LineKind::Info, ""));
+                self.push_checks(&[id], true);
+            }
             (View::Log, Some(tree)) => {
                 let section: Vec<Change> = tree.files().iter().map(|&i| tree.changes[i].clone()).collect();
                 let headers = tree.selected().is_some_and(|r| r.is_dir());
@@ -269,7 +291,13 @@ impl App {
                     DiffLine::plain(LineKind::Subject, format!("  {}", lines.next().unwrap_or_default())),
                 ];
                 header.extend(lines.map(|l| DiffLine::plain(LineKind::Message, format!("  {l}"))));
+                let id = commit.id;
                 self.diff.extend(header);
+                let runs: Vec<u64> = self.ci.for_commit(&id).map(|r| r.id).collect();
+                if !runs.is_empty() {
+                    self.diff.push(DiffLine::plain(LineKind::Info, ""));
+                    self.push_checks(&runs, false);
+                }
                 let start = self.diff.len();
                 let changes = self.commit_changes();
                 let stats = self.push_section(None, changes, Source::Commit, true);
@@ -288,6 +316,71 @@ impl App {
                 self.diff.splice(start..start, block);
             }
         }
+    }
+
+    fn push_checks(&mut self, runs: &[u64], all_steps: bool) {
+        type Row = (usize, State, i64, i64, String, String);
+        let mut rows: Vec<Option<Row>> = Vec::new();
+        for &id in runs {
+            let Some(run) = self.ci.runs.iter().find(|r| r.id == id) else { continue };
+            let mut extra = vec![run.event.clone(), ago(run.created)];
+            if all_steps {
+                let short = run.sha.to_hex_with_len(7).to_string();
+                extra.splice(0..0, [run.branch.clone(), short]);
+            }
+            let end = if run.state.active() { 0 } else { run.updated };
+            rows.push(Some((0, run.state, run.started, end, run.workflow.clone(), extra.join("  ·  "))));
+            let Some(jobs) = self.ci.jobs(id) else {
+                rows.push(Some((1, State::Queued, 0, 0, "loading jobs".into(), String::new())));
+                continue;
+            };
+            for job in jobs {
+                if all_steps {
+                    rows.push(None);
+                }
+                let s = &job.step;
+                rows.push(Some((1, s.state, s.started, s.completed, s.name.clone(), String::new())));
+                for s in job.steps.iter().filter(|s| all_steps || s.state == State::Failure) {
+                    rows.push(Some((2, s.state, s.started, s.completed, s.name.clone(), String::new())));
+                }
+            }
+        }
+        let name = |depth: usize, n: &str| -> String { n.chars().take(if depth == 0 { 40 } else { 56 - depth * 4 }).collect() };
+        let col = rows.iter().flatten().map(|(d, _, _, _, n, _)| d * 4 + name(*d, n).chars().count()).max().unwrap_or(0);
+        for row in rows {
+            let Some((depth, state, started, completed, n, extra)) = row else {
+                self.diff.push(DiffLine::plain(LineKind::Info, ""));
+                continue;
+            };
+            let n = name(depth, &n);
+            let pad = col - depth * 4 - n.chars().count();
+            self.diff.push(DiffLine {
+                file: depth * 8 + state as usize,
+                old: Some(started.max(0) as u32),
+                new: Some(completed.max(0) as u32),
+                ..DiffLine::plain(LineKind::Check, format!("{n}{}\u{1f}{extra}", " ".repeat(pad)))
+            });
+        }
+    }
+
+    fn open_run(&self) {
+        let run = match self.view {
+            View::Actions => self.ci.runs.get(self.ci_sel),
+            View::Log => self.log.selected().and_then(|c| {
+                let mut runs = self.ci.for_commit(&c.id);
+                runs.find(|r| r.state == State::Failure).or_else(|| self.ci.for_commit(&c.id).next())
+            }),
+            _ => None,
+        };
+        if let Some(run) = run {
+            self.ci.open(run.id);
+        }
+    }
+
+    fn reload_keep(&mut self) {
+        let scroll = self.scroll;
+        self.reload_diff();
+        self.scroll = scroll.min(self.diff.len().saturating_sub(1));
     }
 
     fn request_avatars(&mut self) {
@@ -353,6 +446,7 @@ impl App {
         match (self.view, self.tree()) {
             (_, Some(tree)) => tree.rows.len(),
             (View::Branches, _) => self.branches.len(),
+            (View::Actions, _) => self.ci.runs.len(),
             _ => self.log.commits.len(),
         }
     }
@@ -361,6 +455,7 @@ impl App {
         match (self.view, self.tree()) {
             (_, Some(tree)) => tree.sel,
             (View::Branches, _) => self.branch_sel,
+            (View::Actions, _) => self.ci_sel,
             _ => self.log.sel,
         }
     }
@@ -372,6 +467,10 @@ impl App {
             None if view == View::Branches => {
                 let i = i.min(self.branches.len().saturating_sub(1));
                 std::mem::replace(&mut self.branch_sel, i) != i
+            }
+            None if view == View::Actions => {
+                let i = i.min(self.ci.runs.len().saturating_sub(1));
+                std::mem::replace(&mut self.ci_sel, i) != i
             }
             None => {
                 let i = i.min(self.log.commits.len().saturating_sub(1));
@@ -439,6 +538,10 @@ impl App {
     }
 
     fn open(&mut self) {
+        if self.view == View::Actions {
+            self.focus = Focus::Diff;
+            return;
+        }
         if self.view == View::Log && self.log.open.is_none() {
             if self.log.selected().is_some() {
                 let changes = self.commit_changes();
@@ -568,7 +671,10 @@ impl App {
 
     fn push(&mut self) {
         match self.repo.push() {
-            Ok(()) => self.pushing = Some(self.branch.clone()),
+            Ok(()) => {
+                self.pushing = Some(self.branch.clone());
+                self.ci.watch();
+            }
             Err(e) => self.error = Some(e.to_string()),
         }
     }
@@ -592,6 +698,21 @@ impl App {
     }
 
     pub fn poll_job(&mut self) {
+        if self.ci.poll() {
+            if !self.views().contains(&self.view) {
+                self.switch(View::Log);
+            }
+            self.ci_sel = self.ci_sel.min(self.ci.runs.len().saturating_sub(1));
+            let commit = self.log.selected().filter(|_| self.log.open.is_none()).map(|c| c.id);
+            let shows = match self.view {
+                View::Actions => true,
+                View::Log => commit.is_some_and(|id| self.ci.for_commit(&id).next().is_some()),
+                _ => false,
+            };
+            if shows {
+                self.reload_keep();
+            }
+        }
         match self.stats_rx.as_ref().map(|rx| rx.try_recv()) {
             Some(Ok(stats)) => {
                 self.branch_stats.extend(stats);
@@ -643,15 +764,20 @@ impl App {
             KeyCode::Char('1') => self.switch(View::Status),
             KeyCode::Char('2') => self.switch(View::Branches),
             KeyCode::Char('3') => self.switch(View::Log),
-            KeyCode::Tab => self.switch(self.view.cycle(true)),
-            KeyCode::BackTab => self.switch(self.view.cycle(false)),
+            KeyCode::Char('4') => self.switch(View::Actions),
+            KeyCode::Char('o') => self.open_run(),
+            KeyCode::Tab => self.cycle(true),
+            KeyCode::BackTab => self.cycle(false),
             KeyCode::Char('h') | KeyCode::Left | KeyCode::Esc if self.focus == Focus::Diff => self.focus = Focus::List,
             KeyCode::Esc => self.close(),
             KeyCode::Char('h') | KeyCode::Left => self.back(),
             KeyCode::Char('l') | KeyCode::Right | KeyCode::Enter => self.open(),
             KeyCode::Char(' ') => self.toggle_stage(false),
             KeyCode::Char('a') => self.toggle_stage(true),
-            KeyCode::Char('r') => self.refresh(),
+            KeyCode::Char('r') => {
+                self.ci.refresh(true);
+                self.refresh();
+            }
             KeyCode::Char('P') => self.push(),
             KeyCode::Char('p') => self.start_job("pulling", Repo::pull),
             _ => {}

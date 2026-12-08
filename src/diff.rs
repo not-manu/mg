@@ -11,6 +11,7 @@ pub enum LineKind {
     Subject,
     Branch,
     LogRow,
+    Check,
     Message,
     File,
     Stat,

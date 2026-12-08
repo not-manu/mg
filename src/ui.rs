@@ -5,6 +5,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 
 use crate::app::{App, Focus, View, ago};
+use crate::ci::{self, State};
 use crate::diff::LineKind;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use crate::git::{Change, Commit, Kind, Sync};
@@ -25,8 +26,10 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     app.page = diff.height.saturating_sub(1) as usize;
     f.render_widget(Paragraph::new("").style(Style::new().bg(BLACK)), Rect { height: screen.height, ..left });
     let inner = Rect { y: left.y + 1, height: left.height.saturating_sub(1), ..left };
-    let panels: [Rect; 3] = Layout::vertical([Constraint::Fill(2), Constraint::Fill(1), Constraint::Fill(2)]).areas(inner);
-    for (view, area) in View::ALL.into_iter().zip(panels) {
+    let views = app.views();
+    let weight = |v: &View| Constraint::Fill(if matches!(v, View::Branches | View::Actions) { 1 } else { 2 });
+    let panels = Layout::vertical(views.iter().map(weight)).split(inner);
+    for (view, &area) in views.into_iter().zip(panels.iter()) {
         draw_panel(f, app, view, area);
     }
     draw_diff(f, app, diff);
@@ -45,6 +48,7 @@ fn draw_panel(f: &mut Frame, app: &App, view: View, area: Rect) {
             Some(tree) => ("3", "commit files", tree.sel, tree.rows.len()),
             None => ("3", "commits", app.log.sel, app.log.commits.len()),
         },
+        View::Actions => ("4", "actions", app.ci_sel, app.ci.runs.len()),
     };
     let mut title = vec![
         Span::raw("  "),
@@ -68,6 +72,7 @@ fn draw_panel(f: &mut Frame, app: &App, view: View, area: Rect) {
             Some(tree) => draw_tree(f, tree, true, cursor, list, "no file changes"),
             None => draw_commits(f, app, cursor, list),
         },
+        View::Actions => draw_actions(f, app, cursor, list),
     }
 }
 
@@ -213,6 +218,37 @@ fn draw_commits(f: &mut Frame, app: &App, cursor: Color, area: Rect) {
     f.render_widget(Paragraph::new(lines), area);
 }
 
+fn draw_actions(f: &mut Frame, app: &App, cursor: Color, area: Rect) {
+    let runs = &app.ci.runs;
+    let height = area.height as usize;
+    let top = window(app.ci_sel, runs.len(), height);
+    let width = area.width as usize;
+    let lines: Vec<Line> = runs[top..]
+        .iter()
+        .take(height)
+        .enumerate()
+        .map(|(i, r)| {
+            let time = ago(r.created);
+            let room = width.saturating_sub(4 + r.workflow.width() + 3 + time.len() + 2);
+            let mut used = 0;
+            let title: String = r.title.chars().take_while(|ch| { used += ch.width().unwrap_or(0); used <= room }).collect();
+            let pad = room - title.width();
+            let line = Line::from(vec![
+                Span::raw("  "),
+                state_glyph(r.state),
+                Span::raw(" "),
+                Span::styled(title, Style::new().fg(TX)),
+                Span::raw(" ".repeat(pad + 2)),
+                Span::styled(r.workflow.as_str(), Style::new().fg(TX2)),
+                Span::raw(" "),
+                Span::styled(time, Style::new().fg(TX2)),
+            ]);
+            if top + i == app.ci_sel { line.style(Style::new().bg(cursor)) } else { line }
+        })
+        .collect();
+    f.render_widget(Paragraph::new(lines), area);
+}
+
 fn sync_color(sync: Sync) -> Color {
     match sync {
         Sync::Unpushed => RED,
@@ -221,21 +257,56 @@ fn sync_color(sync: Sync) -> Color {
     }
 }
 
+fn state_glyph(state: State) -> Span<'static> {
+    let (glyph, fg) = match state {
+        State::Success => ('✓', GREEN),
+        State::Failure => ('✗', RED),
+        State::Running => (spinner(), YELLOW),
+        State::Queued => ('○', YELLOW),
+        State::Cancelled => ('-', TX2),
+        State::Skipped => ('-', TX3),
+    };
+    Span::styled(glyph.to_string(), Style::new().fg(fg))
+}
+
+fn ci_spans(app: &App, id: &gix::ObjectId) -> Vec<Span<'static>> {
+    if app.ci.runs.is_empty() {
+        return Vec::new();
+    }
+    vec![Span::raw(" "), app.ci.state(id).map_or(Span::raw(" "), state_glyph)]
+}
+
+fn tag_spans<'a>(app: &'a App, id: &gix::ObjectId) -> Vec<Span<'a>> {
+    app.tags.get(id).map_or(Vec::new(), |tags| {
+        tags.iter()
+            .flat_map(|t| [Span::styled(format!(" {t} "), Style::new().fg(TAG).bg(TAG_BG).bold()), Span::raw(" ")])
+            .collect()
+    })
+}
+
+fn spans_width(spans: &[Span]) -> usize {
+    spans.iter().map(Span::width).sum()
+}
+
 fn commit_line<'a>(app: &'a App, c: &'a Commit, graph: Option<&'a Vec<(char, usize)>>, width: usize) -> Line<'a> {
     let time = ago(c.time);
     let graph = graph.map_or(&[][..], |r| r.as_slice());
-    let room = width.saturating_sub(2 + c.short.len() + 6 + graph.len() + 1 + time.len() + 3);
+    let (ci, tags) = (ci_spans(app, &c.id), tag_spans(app, &c.id));
+    let room = width.saturating_sub(2 + c.short.len() + spans_width(&ci) + 6 + graph.len() + 1 + spans_width(&tags) + time.len() + 3);
     let subject: String = c.subject.chars().take(room).collect();
     let pad = room.saturating_sub(subject.chars().count());
-    let mut spans = vec![Span::raw("  "), Span::styled(c.short.as_str(), Style::new().fg(sync_color(c.sync))), Span::raw("  ")];
+    let mut spans = vec![Span::raw("  "), Span::styled(c.short.as_str(), Style::new().fg(sync_color(c.sync)))];
+    spans.extend(ci);
+    spans.push(Span::raw("  "));
     match app.avatars.cells(&c.email) {
         Some(cells) => spans.extend(cells.map(|(s, fg)| Span::styled(s, Style::new().fg(fg)))),
         None => spans.push(Span::styled(theme::initials(&c.author), Style::new().fg(theme::author_color(&c.author)))),
     }
     spans.push(Span::raw("  "));
     spans.extend(graph.iter().map(|&(ch, lane)| Span::styled(ch.to_string(), Style::new().fg(theme::lane_color(lane)))));
+    spans.push(Span::raw(" "));
+    spans.extend(tags);
     spans.extend([
-        Span::raw(" "),
         Span::styled(subject, Style::new().fg(TX)),
         Span::raw(" ".repeat(pad + 1)),
         Span::styled(time, Style::new().fg(TX2)),
@@ -298,7 +369,8 @@ fn branch_row<'a>(app: &'a App, c: &'a Commit, row: Option<&'a Vec<(char, usize)
     }
     let graph = &row.map_or(&[][..], |r| r.as_slice())[..row.map_or(0, |r| r.len().min(cols.graph))];
     let stat = app.branch_stats.get(&c.id);
-    let room = cols.subject(width);
+    let (ci, tags) = (ci_spans(app, &c.id), tag_spans(app, &c.id));
+    let room = cols.subject(width).saturating_sub(spans_width(&ci) + spans_width(&tags));
     let mut used = 0;
     let subject: String = c.subject.chars().take_while(|ch| { used += ch.width().unwrap_or(0); used <= room }).collect();
     let pad = room - subject.width();
@@ -307,8 +379,10 @@ fn branch_row<'a>(app: &'a App, c: &'a Commit, row: Option<&'a Vec<(char, usize)
     let mut spans = vec![Span::raw("  ")];
     spans.extend(graph.iter().map(|&(ch, lane)| Span::styled(ch.to_string(), Style::new().fg(theme::lane_color(lane)))));
     spans.push(Span::raw(" ".repeat(cols.graph - graph.len())));
+    spans.extend(ci);
+    spans.push(Span::raw(" "));
+    spans.extend(tags);
     spans.extend([
-        Span::raw(" "),
         Span::styled(subject, Style::new().fg(TX)),
         Span::raw(" ".repeat(pad + 4)),
         Span::styled(name, Style::new().fg(theme::author_color(&c.author))),
@@ -384,11 +458,33 @@ fn draw_diff(f: &mut Frame, app: &App, area: Rect) {
             }
             LineKind::Meta => {
                 let (author, when) = l.text.split_once('\u{1f}').unwrap_or((&l.text, ""));
-                let (short, hash) = app.log.selected().map_or(("", TX2), |c| (c.short.as_str(), sync_color(c.sync)));
-                Line::from(vec![
-                    Span::styled(format!("  {short}"), Style::new().fg(hash)),
-                    Span::styled(format!("  {author}"), Style::new().fg(theme::author_color(author))),
+                let Some(c) = app.log.selected() else { return Line::default() };
+                let mut spans = vec![Span::styled(format!("  {}  ", c.short), Style::new().fg(sync_color(c.sync)))];
+                spans.extend(tag_spans(app, &c.id));
+                spans.extend([
+                    Span::styled(author, Style::new().fg(theme::author_color(author))),
                     Span::styled(format!("  {when}"), Style::new().fg(TX2)),
+                ]);
+                Line::from(spans)
+            }
+            LineKind::Check => {
+                let (depth, state) = (l.file / 8, State::from_u32((l.file % 8) as u32));
+                let (name, extra) = l.text.split_once('\u{1f}').unwrap_or((&l.text, ""));
+                let fg = match (depth, state) {
+                    (_, State::Skipped | State::Cancelled) => TX3,
+                    (2, State::Failure) => RED,
+                    (2, _) => TX2,
+                    _ => TX,
+                };
+                let style = Style::new().fg(fg).add_modifier(if depth == 0 { Modifier::BOLD } else { Modifier::empty() });
+                let took = ci::duration(l.old.unwrap_or(0) as i64, l.new.unwrap_or(0) as i64);
+                Line::from(vec![
+                    Span::raw(" ".repeat(2 + depth * 4)),
+                    state_glyph(state),
+                    Span::raw(" "),
+                    Span::styled(name, style),
+                    Span::styled(format!("  {took:>6}"), Style::new().fg(TX2)),
+                    Span::styled(if extra.is_empty() { String::new() } else { format!("  {extra}") }, Style::new().fg(TX2)),
                 ])
             }
             LineKind::Branch => branch_header(app),
@@ -553,8 +649,9 @@ fn keys(app: &App) -> &'static [(&'static str, &'static str)] {
             ("q", "quit"),
         ],
         (View::Branches, _) => &[("space", "checkout"), ("p", "pull"), ("P", "push"), ("tab", "panel"), ("0", "diff"), ("q", "quit")],
-        (View::Log, false) => &[("enter", "files"), ("p", "pull"), ("P", "push"), ("tab", "panel"), ("0", "diff"), ("q", "quit")],
+        (View::Log, false) => &[("enter", "files"), ("o", "checks on github"), ("p", "pull"), ("P", "push"), ("tab", "panel"), ("0", "diff"), ("q", "quit")],
         (View::Log, true) => &[("esc", "commits"), ("tab", "panel"), ("0", "diff"), ("q", "quit")],
+        (View::Actions, _) => &[("enter", "jobs"), ("o", "open on github"), ("r", "refresh"), ("tab", "panel"), ("0", "diff"), ("q", "quit")],
     }
 }
 

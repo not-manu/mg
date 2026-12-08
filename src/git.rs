@@ -210,8 +210,28 @@ impl Repo {
         run_git(&self.workdir(), args)
     }
 
+    pub fn git_dir(&self) -> PathBuf {
+        self.repo.git_dir().to_path_buf()
+    }
+
     fn push_dir(&self) -> PathBuf {
-        self.repo.git_dir().join("mg-push")
+        self.git_dir().join("mg-push")
+    }
+
+    pub fn tags(&self) -> std::collections::HashMap<gix::ObjectId, Vec<String>> {
+        let mut tags: std::collections::HashMap<gix::ObjectId, Vec<String>> = Default::default();
+        let Ok(refs) = self.repo.references() else { return tags };
+        let Ok(iter) = refs.tags() else { return tags };
+        for mut r in iter.filter_map(Result::ok) {
+            let name = r.name().shorten().to_string();
+            if let Ok(id) = r.peel_to_id() {
+                tags.entry(id.detach()).or_default().push(name);
+            }
+        }
+        for names in tags.values_mut() {
+            names.sort();
+        }
+        tags
     }
 
     pub fn push(&self) -> Result<()> {
