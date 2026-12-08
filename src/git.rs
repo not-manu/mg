@@ -46,7 +46,7 @@ pub struct Change {
 impl Change {
     pub fn label(&self) -> String {
         match &self.from {
-            Some(from) => format!("{from} -> {}", self.path),
+            Some(from) => format!("{from} → {}", self.path),
             None => self.path.clone(),
         }
     }
@@ -134,7 +134,7 @@ impl Repo {
             .status(gix::progress::Discard)?
             .untracked_files(gix::status::UntrackedFiles::Files)
             .index_worktree_rewrites(None)
-            .tree_index_track_renames(gix::status::tree_index::TrackRenames::Disabled)
+            .tree_index_track_renames(gix::status::tree_index::TrackRenames::AsConfigured)
             .into_iter(Vec::new())?;
         let mut map: BTreeMap<String, Change> = BTreeMap::new();
         for item in iter {
@@ -147,7 +147,14 @@ impl Repo {
                 }
                 Item::TreeIndex(c) => (true, tree_kind(c)),
             };
+            let from = match &item {
+                Item::TreeIndex(gix::diff::index::ChangeRef::Rewrite { source_location, .. }) => Some(source_location.to_str_lossy().into_owned()),
+                _ => None,
+            };
             let entry = map.entry(path.clone()).or_insert(Change { path, ..Default::default() });
+            if from.is_some() {
+                entry.from = from;
+            }
             if staged {
                 entry.staged = Some(kind);
             } else {
@@ -493,31 +500,59 @@ echo $? > \"$1/exit.tmp\" && mv \"$1/exit.tmp\" \"$1/exit\"
         Ok(out)
     }
 
-    pub fn blob(&self, id: Option<gix::ObjectId>) -> Option<Vec<u8>> {
-        Some(self.repo.find_blob(id?).ok()?.detach().data)
+    pub fn blob(&self, id: Option<gix::ObjectId>) -> Content {
+        let Some(id) = id else { return Content::Missing };
+        match self.repo.find_header(id) {
+            Ok(h) if h.size() > MAX_BLOB => Content::Large(h.size()),
+            Ok(_) => self.repo.find_blob(id).map_or(Content::Missing, |b| Content::Data(b.detach().data)),
+            Err(_) => Content::Missing,
+        }
     }
 
-    pub fn head_blob(&self, path: &str) -> Option<Vec<u8>> {
-        let tree = self.repo.head_tree().ok()?;
-        let entry = tree.lookup_entry_by_path(path).ok()??;
-        Some(entry.object().ok()?.detach().data)
+    pub fn head_blob(&self, path: &str) -> Content {
+        let id = self.repo.head_tree().ok().and_then(|t| t.lookup_entry_by_path(path).ok().flatten()).map(|e| e.object_id());
+        self.blob(id)
     }
 
-    pub fn index_blob(&self, path: &str) -> Option<Vec<u8>> {
-        let entry = self.index.entry_by_path(path.as_bytes().as_bstr())?;
-        Some(self.repo.find_blob(entry.id).ok()?.detach().data)
+    pub fn index_blob(&self, path: &str) -> Content {
+        self.blob(self.index.entry_by_path(path.as_bytes().as_bstr()).map(|e| e.id))
     }
 
-    pub fn worktree_blob(&self, path: &str) -> Option<Vec<u8>> {
+    pub fn worktree_blob(&self, path: &str) -> Content {
+        self.worktree_data(path).map_or(Content::Missing, |d| d)
+    }
+
+    fn worktree_data(&self, path: &str) -> Option<Content> {
         let full = self.workdir().join(path);
         let md = std::fs::symlink_metadata(&full).ok()?;
         if md.is_symlink() {
-            return Some(std::fs::read_link(&full).ok()?.to_string_lossy().into_owned().into_bytes());
+            return Some(Content::Data(std::fs::read_link(&full).ok()?.to_string_lossy().into_owned().into_bytes()));
         }
         if !md.is_file() {
             return None;
         }
-        std::fs::read(&full).ok()
+        if md.len() > MAX_BLOB {
+            return Some(Content::Large(md.len()));
+        }
+        std::fs::read(&full).ok().map(Content::Data)
+    }
+}
+
+const MAX_BLOB: u64 = 1 << 20;
+
+pub enum Content {
+    Missing,
+    Data(Vec<u8>),
+    Large(u64),
+}
+
+impl Content {
+    pub fn size(&self) -> u64 {
+        match self {
+            Content::Missing => 0,
+            Content::Data(d) => d.len() as u64,
+            Content::Large(n) => *n,
+        }
     }
 }
 
@@ -557,6 +592,8 @@ fn tree_kind(change: &gix::diff::index::Change) -> Kind {
     match change {
         ChangeRef::Addition { .. } => Kind::Added,
         ChangeRef::Deletion { .. } => Kind::Deleted,
+        ChangeRef::Rewrite { copy: true, .. } => Kind::Copied,
+        ChangeRef::Rewrite { .. } => Kind::Renamed,
         _ => Kind::Modified,
     }
 }

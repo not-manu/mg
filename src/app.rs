@@ -5,7 +5,7 @@ use crate::avatar::Avatars;
 use crate::ci::{Ci, State};
 use crate::diff::{self, DiffLine, LineKind};
 use crate::graph::Graph;
-use crate::git::{Branch, Change, Commit, Push, Repo, Shortstat};
+use crate::git::{Branch, Change, Commit, Content, Kind, Push, Repo, Shortstat};
 use crate::highlight::{self, Lang};
 use crate::popup::{Action, Item, Outcome, Popup};
 use crate::tree::{Nav, TreeView};
@@ -68,6 +68,9 @@ pub struct App {
     pub branch_done: bool,
     pub branch_stats: std::collections::HashMap<gix::ObjectId, Shortstat>,
     stats_rx: Option<std::sync::mpsc::Receiver<Vec<(gix::ObjectId, Shortstat)>>>,
+    index_tx: Option<std::sync::mpsc::Sender<(bool, Vec<String>)>>,
+    index_done: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
+    index_pending: usize,
     pub log: Log,
     pub ci: Ci,
     pub ci_sel: usize,
@@ -107,6 +110,9 @@ impl App {
             branch_done: false,
             branch_stats: Default::default(),
             stats_rx: None,
+            index_tx: None,
+            index_done: None,
+            index_pending: 0,
             log: Log::default(),
             ci_sel: 0,
             tags: Default::default(),
@@ -134,9 +140,11 @@ impl App {
         self.ci.refresh(false);
         self.tags = self.repo.tags();
         self.branch = self.repo.branch();
-        match self.repo.status() {
-            Ok(changes) => self.status.set_changes(changes),
-            Err(e) => self.error = Some(e.to_string()),
+        if !self.index_busy() {
+            match self.repo.status() {
+                Ok(changes) => self.status.set_changes(changes),
+                Err(e) => self.error = Some(e.to_string()),
+            }
         }
         let selected_branch = self.branches.get(self.branch_sel).map(|b| b.name.clone());
         match self.repo.branches() {
@@ -416,11 +424,21 @@ impl App {
             let body = self.diff.len();
             let path = &change.path;
             let (old, new) = match source {
-                Source::Staged => (self.repo.head_blob(path), self.repo.index_blob(path)),
+                Source::Staged => (self.repo.head_blob(change.from.as_deref().unwrap_or(path)), self.repo.index_blob(path)),
                 Source::Unstaged => (self.repo.index_blob(path), self.repo.worktree_blob(path)),
                 Source::Commit => (self.repo.blob(change.blobs[0]), self.repo.blob(change.blobs[1])),
             };
-            let (old, new) = (old.unwrap_or_default(), new.unwrap_or_default());
+            let sizes = (old.size(), new.size());
+            let large = matches!(old, Content::Large(_)) || matches!(new, Content::Large(_));
+            let data = |c: Content| if let Content::Data(d) = c { d } else { Vec::new() };
+            let (old, new) = (data(old), data(new));
+            let skip = if large { Some("large file") } else if diff::is_binary(&old) || diff::is_binary(&new) { Some("binary") } else { None };
+            if let Some(what) = skip {
+                self.hl_files.push([None, None]);
+                self.diff.push(DiffLine::plain(LineKind::Info, format!("{what}  {}  →  {}", bytes(sizes.0), bytes(sizes.1))));
+                stats.push((change.label(), 0, 0));
+                continue;
+            }
             let lang = Lang::detect(path);
             let keys = [&old, &new].map(|src| self.highlight.request(lang, src));
             self.hl_files.push(keys);
@@ -572,6 +590,7 @@ impl App {
     }
 
     fn checkout(&mut self) {
+        self.poll_index(true);
         let Some(branch) = self.branches.get(self.branch_sel) else { return };
         if branch.current {
             return;
@@ -594,16 +613,70 @@ impl App {
         } else {
             self.status.files().into_iter().map(|i| &self.status.changes[i]).collect()
         };
-        let unstaged: Vec<&str> = files.iter().filter(|c| c.unstaged.is_some()).map(|c| c.path.as_str()).collect();
-        let result = if !unstaged.is_empty() {
-            self.repo.stage(&unstaged)
-        } else {
-            self.repo.unstage(&files.iter().map(|c| c.path.as_str()).collect::<Vec<_>>())
-        };
-        if let Err(e) = result {
-            self.error = Some(e.to_string());
+        let stage = files.iter().any(|c| c.unstaged.is_some());
+        let paths: Vec<String> = files
+            .iter()
+            .filter(|c| !stage || c.unstaged.is_some())
+            .flat_map(|c| c.from.iter().chain([&c.path]).cloned())
+            .collect();
+        let mut changes = self.status.changes.clone();
+        for c in changes.iter_mut().filter(|c| paths.contains(&c.path)) {
+            if stage {
+                c.staged = match (c.staged, c.unstaged.take()) {
+                    (Some(Kind::Added), _) | (_, Some(Kind::Untracked)) => Some(Kind::Added),
+                    (_, kind) => kind,
+                };
+            } else {
+                let kind = c.staged.take();
+                c.unstaged = c.unstaged.or(if matches!(kind, Some(Kind::Added | Kind::Renamed | Kind::Copied)) { Some(Kind::Untracked) } else { kind });
+                c.from = None;
+            }
         }
-        self.refresh();
+        changes.retain(|c| c.staged.is_some() || c.unstaged.is_some());
+        self.status.set_changes(changes);
+        self.load_diff();
+        self.index_op(stage, paths);
+    }
+
+    fn index_op(&mut self, stage: bool, paths: Vec<String>) {
+        let tx = self.index_tx.get_or_insert_with(|| {
+            let (tx, rx) = std::sync::mpsc::channel::<(bool, Vec<String>)>();
+            let (done_tx, done_rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                for (stage, paths) in rx {
+                    let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+                    let result = Repo::discover().and_then(|mut repo| if stage { repo.stage(&paths) } else { repo.unstage(&paths) });
+                    if done_tx.send(result.map_err(|e| e.to_string())).is_err() {
+                        break;
+                    }
+                }
+            });
+            self.index_done = Some(done_rx);
+            tx
+        });
+        if tx.send((stage, paths)).is_ok() {
+            self.index_pending += 1;
+        }
+    }
+
+    fn poll_index(&mut self, block: bool) {
+        let Some(rx) = &self.index_done else { return };
+        let before = self.index_pending;
+        while self.index_pending > 0 {
+            let result = if block { rx.recv().ok() } else { rx.try_recv().ok() };
+            let Some(result) = result else { break };
+            self.index_pending -= 1;
+            if let Err(e) = result {
+                self.error = Some(e);
+            }
+        }
+        if before > 0 && self.index_pending == 0 {
+            self.refresh();
+        }
+    }
+
+    pub fn index_busy(&self) -> bool {
+        self.index_pending > 0
     }
 
     fn start_commit(&mut self) {
@@ -645,6 +718,7 @@ impl App {
             Outcome::Stay => {}
             Outcome::Close => self.popup = None,
             Outcome::Run(action, text) => {
+                self.poll_index(true);
                 self.popup = None;
                 let result = match action {
                     Action::Commit => self.repo.commit(&text),
@@ -664,12 +738,14 @@ impl App {
     }
 
     fn start_job(&mut self, name: &'static str, start: fn(&Repo) -> std::thread::JoinHandle<anyhow::Result<()>>) {
+        self.poll_index(true);
         if self.job.is_none() {
             self.job = Some((name, start(&self.repo)));
         }
     }
 
     fn push(&mut self) {
+        self.poll_index(true);
         match self.repo.push() {
             Ok(()) => {
                 self.pushing = Some(self.branch.clone());
@@ -698,6 +774,7 @@ impl App {
     }
 
     pub fn poll_job(&mut self) {
+        self.poll_index(false);
         if self.ci.poll() {
             if !self.views().contains(&self.view) {
                 self.switch(View::Log);
@@ -798,6 +875,15 @@ pub fn ago(time: i64) -> String {
         604800..2592000 => format!("{}w", s / 604800),
         2592000..31536000 => format!("{}mo", s / 2592000),
         _ => format!("{}y", s / 31536000),
+    }
+}
+
+fn bytes(n: u64) -> String {
+    match n {
+        0 => "—".into(),
+        1..1024 => format!("{n} B"),
+        1024..1_048_576 => format!("{:.1} KB", n as f64 / 1024.0),
+        _ => format!("{:.1} MB", n as f64 / 1_048_576.0),
     }
 }
 

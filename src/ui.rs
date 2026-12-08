@@ -154,6 +154,11 @@ fn tree_line<'a>(row: &'a Row, changes: &[Change], commit: bool, width: usize) -
         }
         (fg, _) => spans.push(Span::styled(row.name.as_str(), Style::new().fg(fg.unwrap_or(TX)))),
     }
+    if let Some(from) = &change.from {
+        let dir = |p: &str| p.rsplit_once('/').map_or("", |(d, _)| d).to_string();
+        let shown = if dir(from) == dir(&change.path) { from.rsplit('/').next().unwrap_or(from) } else { from.as_str() };
+        spans.push(Span::styled(format!(" ← {shown}"), Style::new().fg(TX2)));
+    }
     let used: usize = spans.iter().map(|s| s.width()).sum();
     spans.push(Span::raw(" ".repeat(width.saturating_sub(used + 3))));
     if commit {
@@ -702,7 +707,7 @@ fn spinner() -> &'static str {
 }
 
 fn pulse() -> char {
-    if (millis() / 360) % 2 == 0 { '●' } else { '∙' }
+    if (millis() / 360).is_multiple_of(2) { '●' } else { '∙' }
 }
 
 struct StatWidths {
