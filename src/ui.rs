@@ -261,7 +261,7 @@ fn state_glyph(state: State) -> Span<'static> {
     let (glyph, fg) = match state {
         State::Success => ('✓', GREEN),
         State::Failure => ('✗', RED),
-        State::Running => (spinner(), YELLOW),
+        State::Running => (pulse(), YELLOW),
         State::Queued => ('○', YELLOW),
         State::Cancelled => ('-', TX2),
         State::Skipped => ('-', TX3),
@@ -696,9 +696,13 @@ fn millis() -> u128 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis())
 }
 
-fn spinner() -> char {
-    const FRAMES: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
-    FRAMES[(millis() / 80) as usize % FRAMES.len()]
+fn spinner() -> &'static str {
+    const FRAMES: [&str; 4] = ["●∙∙", "∙●∙", "∙∙●", "∙●∙"];
+    FRAMES[(millis() / 180) as usize % FRAMES.len()]
+}
+
+fn pulse() -> char {
+    if (millis() / 360) % 2 == 0 { '●' } else { '∙' }
 }
 
 struct StatWidths {
