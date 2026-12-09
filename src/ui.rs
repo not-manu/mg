@@ -66,7 +66,7 @@ fn draw_panel(f: &mut Frame, app: &App, view: View, area: Rect) {
         _ => BLACK,
     };
     match view {
-        View::Status => draw_tree(f, &app.status, false, cursor, list, "clean"),
+        View::Status => draw_tree(f, &app.status, false, cursor, list, if app.search.is_some() { "no matches" } else { "clean" }),
         View::Branches => draw_branches(f, app, cursor, list),
         View::Log => match &app.log.open {
             Some(tree) => draw_tree(f, tree, true, cursor, list, "no file changes"),
@@ -528,7 +528,11 @@ fn draw_diff(f: &mut Frame, app: &App, area: Rect) {
                     Span::styled(format!("{} {} ", num(l.old), num(l.new)), Style::new().fg(TX2)),
                     Span::styled(sign, Style::new().fg(fg)),
                 ];
-                spans.extend(code_spans(&l.text, app.line_highlights(l).unwrap_or_default(), l.emph.as_ref(), word_bg));
+                let found = match (&app.search, app.view) {
+                    (Some(s), View::Status) => crate::search::find(&l.text, &s.term),
+                    _ => Vec::new(),
+                };
+                spans.extend(code_spans(&l.text, app.line_highlights(l).unwrap_or_default(), l.emph.as_ref(), word_bg, &found));
                 Line::from(spans).style(Style::new().bg(bg))
             }
         })
@@ -541,8 +545,12 @@ fn code_spans<'a>(
     highlights: &[(usize, usize, Style)],
     emph: Option<&std::ops::Range<usize>>,
     word_bg: Color,
+    found: &[std::ops::Range<usize>],
 ) -> Vec<Span<'a>> {
     let mut cuts = vec![0, text.len()];
+    for r in found {
+        cuts.extend([r.start, r.end]);
+    }
     for &(start, end, _) in highlights {
         cuts.extend([start, end]);
     }
@@ -561,10 +569,30 @@ fn code_spans<'a>(
                 .find(|(s, e, _)| *s <= start && end <= *e)
                 .map_or(Style::new().fg(TX), |(_, _, style)| *style);
             let style = if emph.is_some_and(|r| r.start <= start && end <= r.end) { style.bg(word_bg) } else { style };
+            let style = if found.iter().any(|r| r.start <= start && end <= r.end) { style.fg(BLACK).bg(YELLOW) } else { style };
             let piece = &text[start..end];
             if piece.contains('\t') { Span::styled(piece.replace('\t', "    "), style) } else { Span::styled(piece, style) }
         })
         .collect()
+}
+
+fn search_line(app: &App) -> Line<'static> {
+    let Some(s) = &app.search else { return Line::default() };
+    let mut spans = vec![Span::styled(" /", Style::new().fg(CYAN)), Span::styled(s.term.clone(), Style::new().fg(TX))];
+    if s.typing {
+        spans.push(Span::styled("▏", Style::new().fg(CYAN)));
+    }
+    let status = match (s.pending(), &s.hits) {
+        (true, _) => format!("  {}", spinner()),
+        (_, Some(h)) if h.len() == 1 => "  1 file".into(),
+        (_, Some(h)) => format!("  {} files", h.len()),
+        _ => String::new(),
+    };
+    spans.push(Span::styled(status, Style::new().fg(TX2)));
+    let keys: &[(&str, &str)] = if s.typing { &[("enter", "keep"), ("esc", "cancel")] } else { &[("n/N", "next match"), ("/", "new search"), ("esc", "clear")] };
+    spans.push(Span::raw("  "));
+    spans.extend(hint_spans(keys));
+    Line::from(spans)
 }
 
 fn hint_spans(hints: &[(&str, &str)]) -> Vec<Span<'static>> {
@@ -628,6 +656,7 @@ fn draw_hints(f: &mut Frame, app: &App, area: Rect) {
     let pushing = if app.pushing.is_some() { format!(" {} pushing", spinner()) } else { String::new() };
     let right = Line::styled(format!(" {}@{}{track}{pushing} ", app.name, app.branch), Style::new().fg(TX2));
     let left = match (&app.error, &app.job) {
+        (None, None) if app.search.is_some() => search_line(app),
         (_, Some((job, _))) => Line::styled(format!(" {} {job} ", spinner()), Style::new().fg(TX2)),
         (Some(e), _) => Line::styled(format!(" {e} "), Style::new().fg(RED)),
         (None, _) => Line::from(hint_spans(keys(app))),
@@ -647,6 +676,7 @@ fn keys(app: &App) -> &'static [(&'static str, &'static str)] {
             ("a", "all"),
             ("c", "commit"),
             ("d", "discard"),
+            ("/", "grep"),
             ("p", "pull"),
             ("P", "push"),
             ("tab", "panel"),

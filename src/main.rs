@@ -6,6 +6,7 @@ mod git;
 mod graph;
 mod highlight;
 mod popup;
+mod search;
 mod theme;
 mod tree;
 mod ui;
@@ -39,7 +40,7 @@ fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> Result<()> {
         if once {
             break;
         }
-        let background = app.job.is_some() || app.pushing.is_some() || app.stats_pending() || app.clean() || app.ci.busy() || app.index_busy();
+        let background = app.job.is_some() || app.pushing.is_some() || app.stats_pending() || app.clean() || app.ci.busy() || app.index_busy() || app.search_pending();
         let busy = app.highlight.is_pending() || app.avatars.is_pending() || background;
         let mut ready = !busy || event::poll(Duration::from_millis(if background { 80 } else { 10 }))?;
         while ready && !app.quit {

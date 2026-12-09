@@ -518,6 +518,15 @@ echo $? > \"$1/exit.tmp\" && mv \"$1/exit.tmp\" \"$1/exit\"
         self.blob(self.index.entry_by_path(path.as_bytes().as_bstr()).map(|e| e.id))
     }
 
+    pub fn sides(&self, change: &Change, staged: bool) -> (Content, Content) {
+        let path = change.path.as_str();
+        if staged {
+            (self.head_blob(change.from.as_deref().unwrap_or(path)), self.index_blob(path))
+        } else {
+            (self.index_blob(path), self.worktree_blob(path))
+        }
+    }
+
     pub fn worktree_blob(&self, path: &str) -> Content {
         self.worktree_data(path).map_or(Content::Missing, |d| d)
     }

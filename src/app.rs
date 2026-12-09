@@ -8,6 +8,7 @@ use crate::graph::Graph;
 use crate::git::{Branch, Change, Commit, Content, Kind, Push, Repo, Shortstat};
 use crate::highlight::{self, Lang};
 use crate::popup::{Action, Item, Outcome, Popup};
+use crate::search::Search;
 use crate::tree::{Nav, TreeView};
 
 const MAX_DIFF_LINES: usize = 5000;
@@ -72,6 +73,8 @@ pub struct App {
     index_done: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
     index_pending: usize,
     pub log: Log,
+    pub search: Option<Search>,
+    all_changes: Vec<Change>,
     pub ci: Ci,
     pub ci_sel: usize,
     pub tags: std::collections::HashMap<gix::ObjectId, Vec<String>>,
@@ -114,6 +117,8 @@ impl App {
             index_done: None,
             index_pending: 0,
             log: Log::default(),
+            search: None,
+            all_changes: Vec::new(),
             ci_sel: 0,
             tags: Default::default(),
             focus: Focus::List,
@@ -142,7 +147,13 @@ impl App {
         self.branch = self.repo.branch();
         if !self.index_busy() {
             match self.repo.status() {
-                Ok(changes) => self.status.set_changes(changes),
+                Ok(changes) => {
+                    self.all_changes = changes;
+                    if let Some(s) = &mut self.search {
+                        s.start(&self.all_changes);
+                    }
+                    self.apply_status();
+                }
                 Err(e) => self.error = Some(e.to_string()),
             }
         }
@@ -424,8 +435,8 @@ impl App {
             let body = self.diff.len();
             let path = &change.path;
             let (old, new) = match source {
-                Source::Staged => (self.repo.head_blob(change.from.as_deref().unwrap_or(path)), self.repo.index_blob(path)),
-                Source::Unstaged => (self.repo.index_blob(path), self.repo.worktree_blob(path)),
+                Source::Staged => self.repo.sides(change, true),
+                Source::Unstaged => self.repo.sides(change, false),
                 Source::Commit => (self.repo.blob(change.blobs[0]), self.repo.blob(change.blobs[1])),
             };
             let sizes = (old.size(), new.size());
@@ -619,7 +630,7 @@ impl App {
             .filter(|c| !stage || c.unstaged.is_some())
             .flat_map(|c| c.from.iter().chain([&c.path]).cloned())
             .collect();
-        let mut changes = self.status.changes.clone();
+        let mut changes = self.all_changes.clone();
         for c in changes.iter_mut().filter(|c| paths.contains(&c.path)) {
             if stage {
                 c.staged = match (c.staged, c.unstaged.take()) {
@@ -633,7 +644,8 @@ impl App {
             }
         }
         changes.retain(|c| c.staged.is_some() || c.unstaged.is_some());
-        self.status.set_changes(changes);
+        self.all_changes = changes;
+        self.apply_status();
         self.load_diff();
         self.index_op(stage, paths);
     }
@@ -673,6 +685,65 @@ impl App {
         if before > 0 && self.index_pending == 0 {
             self.refresh();
         }
+    }
+
+    fn apply_status(&mut self) {
+        let hits = self.search.as_ref().and_then(|s| s.hits.as_ref());
+        let changes: Vec<Change> = self.all_changes.iter().filter(|c| hits.is_none_or(|h| h.contains(&c.path))).cloned().collect();
+        let same = changes.len() == self.status.changes.len()
+            && changes.iter().zip(&self.status.changes).all(|(a, b)| a.path == b.path && a.staged == b.staged && a.unstaged == b.unstaged);
+        if same && !self.search.as_ref().is_some_and(|s| s.typing) {
+            return;
+        }
+        self.status.set_changes(changes);
+        self.load_diff();
+    }
+
+    fn search_key(&mut self, key: KeyEvent) {
+        let Some(search) = self.search.as_mut() else { return };
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        match key.code {
+            KeyCode::Esc => self.search = None,
+            KeyCode::Char('c') if ctrl => self.search = None,
+            KeyCode::Char('j' | 'm') if ctrl => return self.search_key(KeyEvent::from(KeyCode::Enter)),
+            KeyCode::Char(_) if ctrl => return,
+            KeyCode::Enter => {
+                search.typing = false;
+                if search.term.is_empty() {
+                    self.search = None;
+                }
+            }
+            KeyCode::Backspace if search.term.is_empty() => self.search = None,
+            KeyCode::Backspace => {
+                search.term.pop();
+                search.start(&self.all_changes);
+            }
+            KeyCode::Char(c) => {
+                search.term.push(c);
+                search.start(&self.all_changes);
+            }
+            _ => return,
+        }
+        self.apply_status();
+    }
+
+    fn next_match(&mut self, forward: bool) {
+        let Some(term) = self.search.as_ref().map(|s| s.term.clone()) else { return };
+        self.flush();
+        let hit = |l: &DiffLine| matches!(l.kind, LineKind::Add | LineKind::Del | LineKind::Context) && !crate::search::find(&l.text, &term).is_empty();
+        let at = self.scroll + 3;
+        let found = if forward {
+            self.diff.iter().enumerate().skip(at + 1).find(|(_, l)| hit(l)).or_else(|| self.diff.iter().enumerate().find(|(_, l)| hit(l)))
+        } else {
+            self.diff[..at.min(self.diff.len())].iter().enumerate().rev().find(|(_, l)| hit(l)).or_else(|| self.diff.iter().enumerate().rev().find(|(_, l)| hit(l)))
+        };
+        if let Some((i, _)) = found {
+            self.scroll = i.saturating_sub(3);
+        }
+    }
+
+    pub fn search_pending(&self) -> bool {
+        self.search.as_ref().is_some_and(Search::pending)
     }
 
     pub fn index_busy(&self) -> bool {
@@ -770,10 +841,19 @@ impl App {
     }
 
     pub fn clean(&self) -> bool {
-        self.view == View::Status && self.status.rows.is_empty()
+        self.view == View::Status && self.status.rows.is_empty() && self.search.is_none()
     }
 
     pub fn poll_job(&mut self) {
+        if self.search.as_mut().is_some_and(Search::poll) {
+            let jumped = self.scroll > 0 && self.search.as_ref().is_some_and(|s| !s.typing);
+            self.apply_status();
+            if jumped {
+                self.flush();
+                self.scroll = 0;
+                self.next_match(true);
+            }
+        }
         self.poll_index(false);
         if self.ci.poll() {
             if !self.views().contains(&self.view) {
@@ -821,6 +901,9 @@ impl App {
         if self.popup.is_some() {
             return self.popup_key(key);
         }
+        if self.search.as_ref().is_some_and(|s| s.typing) {
+            return self.search_key(key);
+        }
         match key.code {
             KeyCode::Char('c') if ctrl => self.quit = true,
             KeyCode::Char('c') => self.start_commit(),
@@ -846,6 +929,16 @@ impl App {
             KeyCode::Tab => self.cycle(true),
             KeyCode::BackTab => self.cycle(false),
             KeyCode::Char('h') | KeyCode::Left | KeyCode::Esc if self.focus == Focus::Diff => self.focus = Focus::List,
+            KeyCode::Char('/') if self.view == View::Status => {
+                self.search = Some(Search::new());
+                self.apply_status();
+            }
+            KeyCode::Char('n') if self.search.is_some() => self.next_match(true),
+            KeyCode::Char('N') if self.search.is_some() => self.next_match(false),
+            KeyCode::Esc if self.view == View::Status && self.search.is_some() => {
+                self.search = None;
+                self.apply_status();
+            }
             KeyCode::Esc => self.close(),
             KeyCode::Char('h') | KeyCode::Left => self.back(),
             KeyCode::Char('l') | KeyCode::Right | KeyCode::Enter => self.open(),
