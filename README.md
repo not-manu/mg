@@ -16,8 +16,6 @@ bunx @not-manu/mg@latest
 bun add -g @not-manu/mg
 ```
 
-Then run `mg` in any repo. To try it first, run `bunx @not-manu/mg`.
-
 #### Why
 
 LAZY GIT IS SLOW AS FUCK!!!!!!!!!!!!!!!!!!!!!!!!!!!!1111
