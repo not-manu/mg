@@ -744,6 +744,15 @@ impl App {
         }
     }
 
+    pub fn loading(&self, view: View) -> bool {
+        match view {
+            View::Status => self.index_busy() || self.search_pending(),
+            View::Branches => self.stats_pending(),
+            View::Log => false,
+            View::Actions => self.ci.fetching(),
+        }
+    }
+
     pub fn search_pending(&self) -> bool {
         self.search.as_ref().is_some_and(Search::pending)
     }

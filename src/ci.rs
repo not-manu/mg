@@ -119,6 +119,10 @@ impl Ci {
         self.runs.iter().filter(move |r| r.sha == *id)
     }
 
+    pub fn fetching(&self) -> bool {
+        self.runs_rx.is_some() || !self.jobs_rx.is_empty()
+    }
+
     pub fn busy(&self) -> bool {
         self.runs_rx.is_some() || !self.jobs_rx.is_empty() || self.watching()
     }

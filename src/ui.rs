@@ -1,5 +1,5 @@
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
@@ -59,6 +59,10 @@ fn draw_panel(f: &mut Frame, app: &App, view: View, area: Rect) {
         title.push(Span::styled(format!("  {} of {len}", sel + 1), Style::new().fg(TX3)));
     }
     f.render_widget(Paragraph::new(Line::from(title)), Rect { height: 1, ..area });
+    if app.loading(view) {
+        let dots = Paragraph::new(Line::styled(spinner(), Style::new().fg(TX2))).alignment(Alignment::Right);
+        f.render_widget(dots, Rect { x: area.x + 1, width: area.width.saturating_sub(4), height: 1, ..area });
+    }
     let list = Rect { x: area.x + 1, y: area.y + 1, width: area.width.saturating_sub(2), height: area.height.saturating_sub(2) };
     let cursor = match (active, &app.focus) {
         (true, Focus::List) => UI,
