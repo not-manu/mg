@@ -709,7 +709,7 @@ fn draw_popup(f: &mut Frame, popup: &Popup, error: Option<&str>, screen: Rect, h
     let row = |y: u16| Rect { y: body.y + y, height: 1, ..area }.intersection(area);
     hits.keys.extend(rows.into_iter().map(|(y, code)| (row(y), code)));
     let verb = action.map_or("ok", Action::verb);
-    let fill = if matches!(action, Some(Action::Discard { .. })) { BUTTON_DANGER } else { BUTTON };
+    let fill = if action.is_some_and(Action::danger) { BUTTON_DANGER } else { BUTTON };
     let right = area.right().saturating_sub(2);
     let mut button = |label: String, style: Style, code: KeyCode, y: u16, end: u16| {
         let width = label.width() as u16;
@@ -782,7 +782,7 @@ fn keys(app: &App) -> &'static [(&'static str, &'static str)] {
             ("q", "quit"),
         ],
         (View::Branches, _) => &[("space", "checkout"), ("p", "pull"), ("P", "push"), ("tab", "panel"), ("0", "diff"), ("q", "quit")],
-        (View::Log, false) => &[("enter", "files"), ("r", "reword"), ("o", "checks on github"), ("p", "pull"), ("P", "push"), ("tab", "panel"), ("0", "diff"), ("q", "quit")],
+        (View::Log, false) => &[("enter", "files"), ("r", "reword"), ("d", "drop"),("o", "checks on github"), ("p", "pull"), ("P", "push"), ("tab", "panel"), ("0", "diff"), ("q", "quit")],
         (View::Log, true) => &[("esc", "commits"), ("tab", "panel"), ("0", "diff"), ("q", "quit")],
         (View::Actions, _) => &[("enter", "jobs"), ("o", "open on github"), ("r", "refresh"), ("tab", "panel"), ("0", "diff"), ("q", "quit")],
     }

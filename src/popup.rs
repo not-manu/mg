@@ -7,6 +7,7 @@ pub enum Action {
     Discard { files: Vec<Change>, unstaged_only: bool },
     Commit,
     Reword { id: gix::ObjectId, body: String },
+    Drop { id: gix::ObjectId, parent: gix::ObjectId },
 }
 
 impl Action {
@@ -15,7 +16,12 @@ impl Action {
             Action::Discard { .. } => "discard",
             Action::Commit => "commit",
             Action::Reword { .. } => "reword",
+            Action::Drop { .. } => "drop",
         }
+    }
+
+    pub fn danger(&self) -> bool {
+        matches!(self, Action::Discard { .. } | Action::Drop { .. })
     }
 }
 

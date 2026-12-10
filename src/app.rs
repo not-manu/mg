@@ -795,15 +795,31 @@ impl App {
         self.popup = Some(Popup::Input { title: "commit message".into(), text: String::new(), action: Action::Commit });
     }
 
-    fn start_reword(&mut self) {
-        let Some(commit) = self.log.selected() else { return };
-        if commit.sync != Sync::Unpushed {
-            self.error = Some("already pushed, can't reword".into());
-            return;
+    fn unpushed(&mut self, verb: &str) -> Option<&Commit> {
+        if self.log.selected()?.sync != Sync::Unpushed {
+            self.error = Some(format!("already pushed, can't {verb}"));
+            return None;
         }
+        self.log.selected()
+    }
+
+    fn start_reword(&mut self) {
+        let Some(commit) = self.unpushed("reword") else { return };
         let body = commit.message.split_once('\n').map_or(String::new(), |(_, rest)| format!("\n{rest}"));
-        let action = Action::Reword { id: commit.id, body };
-        self.popup = Some(Popup::Input { title: "reword commit".into(), text: commit.subject.clone(), action });
+        let (action, text) = (Action::Reword { id: commit.id, body }, commit.subject.clone());
+        self.popup = Some(Popup::Input { title: "reword commit".into(), text, action });
+    }
+
+    fn start_drop(&mut self) {
+        let Some(commit) = self.unpushed("drop") else { return };
+        let (id, label) = (commit.id, format!("{}  {}", commit.short, commit.subject));
+        let parent = match commit.parents[..] {
+            [parent] => parent,
+            [] => return self.error = Some("can't drop the root commit".into()),
+            _ => return self.error = Some("can't drop a merge commit".into()),
+        };
+        let item = Item { key: 'd', label, action: Action::Drop { id, parent } };
+        self.popup = Some(Popup::Menu { title: "drop commit".into(), items: vec![item], sel: 0 });
     }
 
     fn start_discard(&mut self) {
@@ -839,6 +855,7 @@ impl App {
                 let result = match action {
                     Action::Commit => self.repo.commit(&text),
                     Action::Reword { id, ref body } => self.repo.reword(id, &format!("{}{body}\n", text.trim())),
+                    Action::Drop { id, parent } => self.repo.drop_commit(id, parent),
                     Action::Discard { ref files, unstaged_only } => {
                         self.repo.discard(&files.iter().collect::<Vec<_>>(), unstaged_only)
                     }
@@ -1031,9 +1048,11 @@ impl App {
         if self.search.as_ref().is_some_and(|s| s.typing) {
             return self.search_key(key);
         }
+        let on_commit = self.view == View::Log && self.log.open.is_none() && self.focus == Focus::List;
         match key.code {
             KeyCode::Char('c') if ctrl => self.quit = true,
             KeyCode::Char('c') => self.start_commit(),
+            KeyCode::Char('d') if !ctrl && on_commit => self.start_drop(),
             KeyCode::Char('d') if !ctrl => self.start_discard(),
             KeyCode::Char('d') if ctrl => self.move_by(half),
             KeyCode::Char('u') if ctrl => self.move_by(-half),
@@ -1071,7 +1090,7 @@ impl App {
             KeyCode::Char('l') | KeyCode::Right | KeyCode::Enter => self.open(),
             KeyCode::Char(' ') => self.toggle_stage(false),
             KeyCode::Char('a') => self.toggle_stage(true),
-            KeyCode::Char('r') if self.view == View::Log && self.log.open.is_none() && self.focus == Focus::List => self.start_reword(),
+            KeyCode::Char('r') if on_commit => self.start_reword(),
             KeyCode::Char('r') => {
                 self.ci.refresh(true);
                 self.refresh();

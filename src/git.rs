@@ -441,6 +441,19 @@ echo $? > \"$1/exit.tmp\" && mv \"$1/exit.tmp\" \"$1/exit\"
         Ok(out)
     }
 
+    pub fn drop_commit(&self, id: gix::ObjectId, parent: gix::ObjectId) -> Result<()> {
+        let dir = self.git_dir();
+        if dir.join("rebase-merge").exists() || dir.join("rebase-apply").exists() {
+            anyhow::bail!("a rebase is already in progress");
+        }
+        let (id, parent) = (id.to_string(), parent.to_string());
+        let result = self.git(&["-c", "core.editor=true", "rebase", "--quiet", "--autostash", "--rebase-merges", "--onto", &parent, &id]);
+        if result.is_err() {
+            let _ = self.git(&["rebase", "--abort"]);
+        }
+        result.map_err(|e| anyhow::anyhow!("drop failed, nothing changed: {e}"))
+    }
+
     pub fn switch(&self, branch: &str) -> Result<()> {
         self.git(&["switch", "--quiet", branch])
     }
