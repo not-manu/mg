@@ -6,6 +6,7 @@ use crate::git::Change;
 pub enum Action {
     Discard { files: Vec<Change>, unstaged_only: bool },
     Commit,
+    Reword { id: gix::ObjectId, body: String },
 }
 
 pub struct Item {
@@ -59,8 +60,13 @@ impl Popup {
                     KeyCode::Backspace => {
                         text.pop();
                     }
+                    KeyCode::Enter | KeyCode::Char('j' | 'm') if key.code == KeyCode::Enter || ctrl => {
+                        if !text.trim().is_empty() {
+                            return Outcome::Run(action.clone(), text.clone());
+                        }
+                    }
+                    KeyCode::Char(_) if ctrl => {}
                     KeyCode::Char(c) => text.push(c),
-                    KeyCode::Enter if !text.trim().is_empty() => return Outcome::Run(action.clone(), text.clone()),
                     _ => {}
                 }
                 Outcome::Stay

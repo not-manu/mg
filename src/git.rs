@@ -364,6 +364,34 @@ echo $? > \"$1/exit.tmp\" && mv \"$1/exit.tmp\" \"$1/exit\"
         self.git(&["commit", "--quiet", "-m", message])
     }
 
+    pub fn reword(&self, id: gix::ObjectId, message: &str) -> Result<()> {
+        let head = self.repo.head_id()?.detach();
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(self.workdir())
+            .args(["rev-list", "--topo-order", "--reverse", "--ancestry-path", &format!("{id}..{head}")])
+            .stdin(std::process::Stdio::null())
+            .output()?;
+        if !out.status.success() {
+            anyhow::bail!("{}", git_error(&String::from_utf8_lossy(&out.stderr)));
+        }
+        let mut todo = vec![id];
+        for line in String::from_utf8_lossy(&out.stdout).lines() {
+            todo.push(gix::ObjectId::from_hex(line.as_bytes())?);
+        }
+        let mut moved = std::collections::HashMap::new();
+        for old in todo {
+            let mut commit = self.repo.find_commit(old)?.decode()?.into_owned()?;
+            if old == id {
+                commit.message = message.into();
+            }
+            commit.parents = commit.parents.iter().map(|p| *moved.get(p).unwrap_or(p)).collect();
+            commit.extra_headers.retain(|(key, _)| !key.starts_with(b"gpgsig"));
+            moved.insert(old, self.repo.write_object(&commit)?.detach());
+        }
+        self.git(&["update-ref", "-m", "mg: reword", "HEAD", &moved[&head].to_string(), &head.to_string()])
+    }
+
     pub fn discard(&self, changes: &[&Change], unstaged_only: bool) -> Result<()> {
         if unstaged_only {
             let tracked: Vec<&str> = changes

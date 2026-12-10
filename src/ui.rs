@@ -695,7 +695,7 @@ fn keys(app: &App) -> &'static [(&'static str, &'static str)] {
             ("q", "quit"),
         ],
         (View::Branches, _) => &[("space", "checkout"), ("p", "pull"), ("P", "push"), ("tab", "panel"), ("0", "diff"), ("q", "quit")],
-        (View::Log, false) => &[("enter", "files"), ("o", "checks on github"), ("p", "pull"), ("P", "push"), ("tab", "panel"), ("0", "diff"), ("q", "quit")],
+        (View::Log, false) => &[("enter", "files"), ("r", "reword"), ("o", "checks on github"), ("p", "pull"), ("P", "push"), ("tab", "panel"), ("0", "diff"), ("q", "quit")],
         (View::Log, true) => &[("esc", "commits"), ("tab", "panel"), ("0", "diff"), ("q", "quit")],
         (View::Actions, _) => &[("enter", "jobs"), ("o", "open on github"), ("r", "refresh"), ("tab", "panel"), ("0", "diff"), ("q", "quit")],
     }

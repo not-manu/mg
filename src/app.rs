@@ -5,7 +5,7 @@ use crate::avatar::Avatars;
 use crate::ci::{Ci, State};
 use crate::diff::{self, DiffLine, LineKind};
 use crate::graph::Graph;
-use crate::git::{Branch, Change, Commit, Content, Kind, Push, Repo, Shortstat};
+use crate::git::{Branch, Change, Commit, Content, Kind, Push, Repo, Shortstat, Sync};
 use crate::highlight::{self, Lang};
 use crate::popup::{Action, Item, Outcome, Popup};
 use crate::search::Search;
@@ -763,6 +763,17 @@ impl App {
         self.popup = Some(Popup::Input { title: "commit message".into(), text: String::new(), action: Action::Commit });
     }
 
+    fn start_reword(&mut self) {
+        let Some(commit) = self.log.selected() else { return };
+        if commit.sync != Sync::Unpushed {
+            self.error = Some("already pushed, can't reword".into());
+            return;
+        }
+        let body = commit.message.split_once('\n').map_or(String::new(), |(_, rest)| format!("\n{rest}"));
+        let action = Action::Reword { id: commit.id, body };
+        self.popup = Some(Popup::Input { title: "reword commit".into(), text: commit.subject.clone(), action });
+    }
+
     fn start_discard(&mut self) {
         if self.view != View::Status {
             return;
@@ -795,6 +806,7 @@ impl App {
                 self.popup = None;
                 let result = match action {
                     Action::Commit => self.repo.commit(&text),
+                    Action::Reword { id, ref body } => self.repo.reword(id, &format!("{}{body}\n", text.trim())),
                     Action::Discard { ref files, unstaged_only } => {
                         self.repo.discard(&files.iter().collect::<Vec<_>>(), unstaged_only)
                     }
@@ -946,6 +958,7 @@ impl App {
             KeyCode::Char('l') | KeyCode::Right | KeyCode::Enter => self.open(),
             KeyCode::Char(' ') => self.toggle_stage(false),
             KeyCode::Char('a') => self.toggle_stage(true),
+            KeyCode::Char('r') if self.view == View::Log && self.log.open.is_none() && self.focus == Focus::List => self.start_reword(),
             KeyCode::Char('r') => {
                 self.ci.refresh(true);
                 self.refresh();
