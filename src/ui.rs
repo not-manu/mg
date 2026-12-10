@@ -679,14 +679,18 @@ fn draw_popup(f: &mut Frame, popup: &Popup, error: Option<&str>, screen: Rect, h
                     Span::styled(format!("  {}  ", item.key), Style::new().fg(ORANGE)),
                     Span::styled(item.label.clone(), Style::new().fg(TX)),
                 ]);
-                lines.push(if i == *sel { line.style(Style::new().bg(UI)) } else { line });
+                lines.push(if i == *sel { line.style(Style::new().bg(UI_2)) } else { line });
             }
         }
-        Popup::Input { text, .. } => {
+        Popup::Input { text, action, .. } => {
             let skip = text.chars().count().saturating_sub(inner);
             let shown: String = text.chars().skip(skip).collect();
             cursor = Some((2 + shown.chars().count() as u16, lines.len() as u16));
-            lines.push(Line::styled(format!("  {shown}"), Style::new().fg(TX)));
+            lines.push(match (shown.is_empty(), action) {
+                (true, Action::Commit) => Line::styled("  describe your changes", Style::new().fg(TX3)),
+                (true, _) => Line::styled("  commit message", Style::new().fg(TX3)),
+                _ => Line::styled(format!("  {shown}"), Style::new().fg(TX)),
+            });
         }
     }
     lines.push(Line::raw(""));
@@ -703,13 +707,19 @@ fn draw_popup(f: &mut Frame, popup: &Popup, error: Option<&str>, screen: Rect, h
         height,
     };
     f.render_widget(Clear, area);
-    f.render_widget(Paragraph::new("").style(Style::new().bg(UI_FAINT)), area);
+    f.render_widget(Paragraph::new("").style(Style::new().bg(UI)), area);
     let body = Rect { y: area.y + 1, height: area.height.saturating_sub(1), ..area };
-    f.render_widget(Paragraph::new(lines).style(Style::new().bg(UI_FAINT)), body);
+    f.render_widget(Paragraph::new(lines).style(Style::new().bg(UI)), body);
     let row = |y: u16| Rect { y: body.y + y, height: 1, ..area }.intersection(area);
     hits.keys.extend(rows.into_iter().map(|(y, code)| (row(y), code)));
     let verb = action.map_or("ok", Action::verb);
-    let fill = if action.is_some_and(Action::danger) { BUTTON_DANGER } else { BUTTON };
+    let empty = matches!(popup, Popup::Input { text, .. } if text.trim().is_empty());
+    let primary = match action {
+        _ if empty => Style::new().fg(TX3).bg(UI_2),
+        Some(Action::Commit) => Style::new().fg(PAPER).bg(BUTTON_GO).bold(),
+        Some(Action::Discard { .. } | Action::Drop { .. }) => Style::new().fg(PAPER).bg(BUTTON_DANGER).bold(),
+        _ => Style::new().fg(PAPER).bg(BUTTON).bold(),
+    };
     let right = area.right().saturating_sub(2);
     let mut button = |label: String, style: Style, code: KeyCode, y: u16, end: u16| {
         let width = label.width() as u16;
@@ -718,7 +728,7 @@ fn draw_popup(f: &mut Frame, popup: &Popup, error: Option<&str>, screen: Rect, h
         hits.keys.push((spot, code));
         spot.x
     };
-    let x = button(format!(" {verb} "), Style::new().fg(PAPER).bg(fill).bold(), KeyCode::Enter, buttons, right);
+    let x = button(format!(" {verb} "), primary, KeyCode::Enter, buttons, right);
     button(" cancel ".into(), Style::new().fg(TX2), KeyCode::Esc, buttons, x.saturating_sub(1));
     button("esc".into(), Style::new().fg(TX3), KeyCode::Esc, 0, right);
     hits.popup = Some(area);

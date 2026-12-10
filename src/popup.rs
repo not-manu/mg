@@ -19,10 +19,6 @@ impl Action {
             Action::Drop { .. } => "drop",
         }
     }
-
-    pub fn danger(&self) -> bool {
-        matches!(self, Action::Discard { .. } | Action::Drop { .. })
-    }
 }
 
 pub struct Item {
