@@ -714,12 +714,12 @@ fn draw_popup(f: &mut Frame, popup: &Popup, error: Option<&str>, screen: Rect, h
     hits.keys.extend(rows.into_iter().map(|(y, code)| (row(y), code)));
     let verb = action.map_or("ok", Action::verb);
     let empty = matches!(popup, Popup::Input { text, .. } if text.trim().is_empty());
-    let primary = match action {
-        _ if empty => Style::new().fg(TX3).bg(UI_2),
-        Some(Action::Commit) => Style::new().fg(PAPER).bg(BUTTON_GO).bold(),
-        Some(Action::Discard { .. } | Action::Drop { .. }) => Style::new().fg(PAPER).bg(BUTTON_DANGER).bold(),
-        _ => Style::new().fg(PAPER).bg(BUTTON).bold(),
+    let (fill, off) = match action {
+        Some(Action::Commit) => (BUTTON_GO, BUTTON_GO_OFF),
+        Some(Action::Discard { .. } | Action::Drop { .. }) => (BUTTON_DANGER, BUTTON_DANGER),
+        _ => (BUTTON, BUTTON_OFF),
     };
+    let primary = if empty { Style::new().fg(TX2).bg(off) } else { Style::new().fg(PAPER).bg(fill).bold() };
     let right = area.right().saturating_sub(2);
     let mut button = |label: String, style: Style, code: KeyCode, y: u16, end: u16| {
         let width = label.width() as u16;

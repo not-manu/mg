@@ -31,7 +31,9 @@ pub const TAG_BG: Color = hex(0x261C39);
 pub const PAPER: Color = hex(0xFFFCF0);
 pub const UI_2: Color = hex(0x343331);
 pub const BUTTON: Color = hex(0x163B66);
+pub const BUTTON_OFF: Color = hex(0x12253B);
 pub const BUTTON_GO: Color = hex(0x536907);
+pub const BUTTON_GO_OFF: Color = hex(0x313D07);
 pub const BUTTON_DANGER: Color = hex(0x6C201C);
 
 const AUTHORS: [u32; 10] =
