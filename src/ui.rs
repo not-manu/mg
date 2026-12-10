@@ -25,6 +25,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     let left_width = (widest + 6).max(main.width * 3 / 10).clamp(44, (main.width * 2 / 5).max(44));
     let [left, _, diff] =
         Layout::horizontal([Constraint::Length(left_width), Constraint::Length(3), Constraint::Fill(1)]).areas(main);
+    let diff = Rect { y: diff.y + 1, height: diff.height.saturating_sub(1), ..diff };
     app.page = diff.height.saturating_sub(1) as usize;
     f.render_widget(Paragraph::new("").style(Style::new().bg(BLACK)), Rect { height: screen.height, ..left });
     let inner = Rect { y: left.y + 1, height: left.height.saturating_sub(1), ..left };
@@ -462,7 +463,8 @@ fn draw_diff(f: &mut Frame, app: &App, area: Rect, hits: &mut Hits) {
         _ => path.to_string(),
     };
     f.render_widget(Paragraph::new(Line::styled(title, Style::new().fg(TX2))), Rect { height: 1, ..area });
-    let badge = Line::from(Vec::from(panel_title("0", "diff", (app.focus == Focus::Diff).then_some(true))));
+    let [num, name] = panel_title("0", "diff", (app.focus == Focus::Diff).then_some(true));
+    let badge = Line::from(vec![num, Span::styled(name.content.trim_end().to_string(), name.style)]);
     let spot = Rect { x: area.x + area.width.saturating_sub(8), width: 8.min(area.width), height: 1, ..area };
     f.render_widget(Paragraph::new(badge).alignment(Alignment::Right).style(Style::new().bg(PANEL)), spot);
     hits.keys.push((spot, KeyCode::Char('0')));
