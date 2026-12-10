@@ -207,12 +207,14 @@ impl App {
     }
 
     fn switch(&mut self, view: View) {
-        if self.view == view || !self.views().contains(&view) {
+        if !self.views().contains(&view) {
             return;
         }
-        self.view = view;
         self.focus = Focus::List;
-        self.load_diff();
+        if self.view != view {
+            self.view = view;
+            self.load_diff();
+        }
     }
 
     pub fn tree(&self) -> Option<&TreeView> {

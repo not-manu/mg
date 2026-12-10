@@ -659,6 +659,7 @@ fn draw_hints(f: &mut Frame, app: &App, area: Rect) {
         (None, None) if app.search.is_some() => search_line(app),
         (_, Some((job, _))) => Line::styled(format!(" {} {job} ", spinner()), Style::new().fg(TX2)),
         (Some(e), _) => Line::styled(format!(" {e} "), Style::new().fg(RED)),
+        (None, _) if app.focus == Focus::Diff => Line::from(hint_spans(&diff_keys(app.view))),
         (None, _) => Line::from(hint_spans(keys(app))),
     };
     let right_width = right.width() as u16;
@@ -667,6 +668,16 @@ fn draw_hints(f: &mut Frame, app: &App, area: Rect) {
     let l = Rect { x: l.x + 1, width: (left.width() as u16).min(l.width.saturating_sub(1)), ..l };
     f.render_widget(Paragraph::new(left).style(Style::new().bg(UI_FAINT)), l);
     f.render_widget(Paragraph::new(right).style(Style::new().bg(UI_FAINT)), r);
+}
+
+fn diff_keys(view: View) -> [(&'static str, &'static str); 4] {
+    let back = match view {
+        View::Status => "1",
+        View::Branches => "2",
+        View::Log => "3",
+        View::Actions => "4",
+    };
+    [("j/k", "scroll"), ("ctrl-d/u", "page"), (back, "back to list"), ("q", "quit")]
 }
 
 fn keys(app: &App) -> &'static [(&'static str, &'static str)] {
