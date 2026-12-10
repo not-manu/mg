@@ -28,6 +28,9 @@ pub const ADD_WORD_BG: Color = hex(0x252D09);
 pub const DEL_WORD_BG: Color = hex(0x3E1715);
 pub const TAG: Color = hex(0xC4B9E0);
 pub const TAG_BG: Color = hex(0x261C39);
+pub const PAPER: Color = hex(0xFFFCF0);
+pub const BUTTON: Color = hex(0x163B66);
+pub const BUTTON_DANGER: Color = hex(0x6C201C);
 
 const AUTHORS: [u32; 10] =
     [0x4385BE, 0x3AA99F, 0x8B7EC8, 0xCE5D97, 0xDA702C, 0x92BFDB, 0x87D3C3, 0xC4B9E0, 0xF4A4C2, 0xF9AE77];

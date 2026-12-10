@@ -1,4 +1,5 @@
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use ratatui::layout::{Position, Rect};
 use ratatui::style::Style;
 
 use crate::avatar::Avatars;
@@ -24,6 +25,22 @@ pub enum View {
 
 impl View {
     pub const ALL: [View; 4] = [View::Status, View::Branches, View::Log, View::Actions];
+}
+
+#[derive(Default)]
+pub struct Hits {
+    pub panels: Vec<PanelHit>,
+    pub diff: Rect,
+    pub keys: Vec<(Rect, KeyCode)>,
+    pub popup: Option<Rect>,
+}
+
+pub struct PanelHit {
+    pub view: View,
+    pub area: Rect,
+    pub list: Rect,
+    pub top: usize,
+    pub sel: usize,
 }
 
 #[derive(PartialEq)]
@@ -94,6 +111,8 @@ pub struct App {
     pub quit: bool,
     stale: bool,
     pub cat: Option<Cat>,
+    pub hits: Hits,
+    pub pin: bool,
 }
 
 impl App {
@@ -137,6 +156,8 @@ impl App {
             quit: false,
             stale: false,
             cat: None,
+            hits: Hits::default(),
+            pin: false,
         };
         app.refresh();
         Ok(app)
@@ -931,11 +952,79 @@ impl App {
         self.refresh();
     }
 
+    pub fn mouse(&mut self, event: MouseEvent) {
+        let at = Position::new(event.column, event.row);
+        match event.kind {
+            MouseEventKind::Down(MouseButton::Left) => self.click(at),
+            MouseEventKind::ScrollDown => self.wheel(at, 1),
+            MouseEventKind::ScrollUp => self.wheel(at, -1),
+            _ => {}
+        }
+    }
+
+    fn click(&mut self, at: Position) {
+        if let Some(&(_, code)) = self.hits.keys.iter().find(|(r, _)| r.contains(at)) {
+            return self.key(KeyEvent::from(code));
+        }
+        self.error = None;
+        if self.popup.is_some() {
+            if matches!(self.popup, Some(Popup::Menu { .. })) && !self.hits.popup.is_some_and(|r| r.contains(at)) {
+                self.popup = None;
+            }
+            return;
+        }
+        if self.search.as_ref().is_some_and(|s| s.typing) {
+            self.search_key(KeyEvent::from(KeyCode::Enter));
+        }
+        if self.hits.diff.contains(at) {
+            self.focus = Focus::Diff;
+            return;
+        }
+        let Some(&PanelHit { view, list, top, .. }) = self.hits.panels.iter().find(|p| p.area.contains(at)) else { return };
+        let again = view == self.view && self.focus == Focus::List;
+        let row = (list.y..list.bottom()).contains(&at.y).then(|| top + (at.y - list.y) as usize);
+        self.switch(view);
+        let Some(i) = row.filter(|&i| i < self.list_len()) else { return };
+        self.pin = true;
+        if again && i == self.list_sel() {
+            self.activate();
+        } else {
+            self.select(i);
+        }
+    }
+
+    fn wheel(&mut self, at: Position, delta: isize) {
+        self.pin = false;
+        if self.popup.is_some() {
+            return;
+        }
+        if self.hits.diff.contains(at) {
+            return self.scroll_by(delta * 3);
+        }
+        let Some(view) = self.hits.panels.iter().find(|p| p.area.contains(at)).map(|p| p.view) else { return };
+        if view != self.view {
+            self.switch(view);
+        }
+        self.select(self.list_sel().saturating_add_signed(delta));
+    }
+
+    fn activate(&mut self) {
+        match self.tree_mut() {
+            Some(tree) if tree.selected().is_some_and(|r| r.is_dir()) => {
+                let expanded = tree.selected().is_some_and(|r| r.expanded);
+                tree.expand(!expanded);
+                self.load_diff();
+            }
+            _ => self.open(),
+        }
+    }
+
     pub fn key(&mut self, key: KeyEvent) {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let half = (self.page / 2).max(1) as isize;
         let g = std::mem::take(&mut self.pending_g);
         self.error = None;
+        self.pin = false;
         if self.popup.is_some() {
             return self.popup_key(key);
         }

@@ -4,12 +4,14 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 
-use crate::app::{App, Focus, MILK, View, ago};
+use crossterm::event::KeyCode;
+
+use crate::app::{App, Focus, Hits, MILK, PanelHit, View, ago};
 use crate::ci::{self, State};
 use crate::diff::LineKind;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use crate::git::{Change, Commit, Kind, Sync};
-use crate::popup::Popup;
+use crate::popup::{Action, Popup};
 use crate::theme::{self, *};
 use crate::tree::{Row, TreeView};
 
@@ -29,17 +31,20 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     let views = app.views();
     let weight = |v: &View| Constraint::Fill(if matches!(v, View::Branches | View::Actions) { 1 } else { 2 });
     let panels = Layout::vertical(views.iter().map(weight)).split(inner);
+    let mut hits = Hits { diff, ..Hits::default() };
     for (view, &area) in views.into_iter().zip(panels.iter()) {
-        draw_panel(f, app, view, area);
+        hits.panels.push(draw_panel(f, app, view, area));
     }
-    draw_diff(f, app, diff);
-    draw_hints(f, app, status);
+    draw_diff(f, app, diff, &mut hits);
+    draw_hints(f, app, status, &mut hits);
     if let Some(popup) = &app.popup {
-        draw_popup(f, popup, app.error.as_deref(), f.area());
+        hits.keys.clear();
+        draw_popup(f, popup, app.error.as_deref(), f.area(), &mut hits);
     }
+    app.hits = hits;
 }
 
-fn draw_panel(f: &mut Frame, app: &App, view: View, area: Rect) {
+fn draw_panel(f: &mut Frame, app: &App, view: View, area: Rect) -> PanelHit {
     let active = app.view == view;
     let (n, name, sel, len) = match view {
         View::Status => ("1", "files", app.status.sel, app.status.rows.len()),
@@ -66,20 +71,26 @@ fn draw_panel(f: &mut Frame, app: &App, view: View, area: Rect) {
         f.render_widget(dots, Rect { x: area.x + 1, width: area.width.saturating_sub(4), height: 1, ..area });
     }
     let list = Rect { x: area.x + 1, y: area.y + 1, width: area.width.saturating_sub(2), height: area.height.saturating_sub(2) };
+    let height = list.height as usize;
+    let top = match app.hits.panels.iter().find(|p| p.view == view) {
+        Some(p) if (app.pin || p.sel == sel) && (p.top..p.top + height).contains(&sel) => p.top,
+        _ => window(sel, len, height),
+    };
     let cursor = match (active, &app.focus) {
         (true, Focus::List) => UI,
         (true, Focus::Diff) => UI_FAINT,
         _ => BLACK,
     };
     match view {
-        View::Status => draw_tree(f, &app.status, false, cursor, list, if app.search.is_some() { "no matches" } else { "clean" }),
-        View::Branches => draw_branches(f, app, cursor, list),
+        View::Status => draw_tree(f, &app.status, false, cursor, list, top, if app.search.is_some() { "no matches" } else { "clean" }),
+        View::Branches => draw_branches(f, app, cursor, list, top),
         View::Log => match &app.log.open {
-            Some(tree) => draw_tree(f, tree, true, cursor, list, "no file changes"),
-            None => draw_commits(f, app, cursor, list),
+            Some(tree) => draw_tree(f, tree, true, cursor, list, top, "no file changes"),
+            None => draw_commits(f, app, cursor, list, top),
         },
-        View::Actions => draw_actions(f, app, cursor, list),
+        View::Actions => draw_actions(f, app, cursor, list, top),
     }
+    PanelHit { view, area, list, top, sel }
 }
 
 fn panel_title(n: &str, name: &str, focus: Option<bool>) -> [Span<'static>; 2] {
@@ -91,9 +102,8 @@ fn panel_title(n: &str, name: &str, focus: Option<bool>) -> [Span<'static>; 2] {
     [Span::styled(format!("{n} "), num), Span::styled(format!("{name} "), label)]
 }
 
-fn draw_branches(f: &mut Frame, app: &App, cursor: Color, area: Rect) {
+fn draw_branches(f: &mut Frame, app: &App, cursor: Color, area: Rect, top: usize) {
     let height = area.height as usize;
-    let top = window(app.branch_sel, app.branches.len(), height);
     let width = area.width as usize;
     let lines: Vec<Line> = app.branches[top..]
         .iter()
@@ -126,13 +136,12 @@ fn row_width(row: &Row) -> usize {
     row.depth * 2 + 4 + row.name.chars().count() + 3
 }
 
-fn draw_tree(f: &mut Frame, tree: &TreeView, commit: bool, cursor: Color, area: Rect, empty: &str) {
+fn draw_tree(f: &mut Frame, tree: &TreeView, commit: bool, cursor: Color, area: Rect, top: usize, empty: &str) {
     if tree.rows.is_empty() {
         f.render_widget(Paragraph::new(Line::styled(format!("  {empty}"), Style::new().fg(TX2))), area);
         return;
     }
     let height = area.height as usize;
-    let top = window(tree.sel, tree.rows.len(), height);
     let lines: Vec<Line> = tree.rows[top..]
         .iter()
         .take(height)
@@ -217,14 +226,13 @@ fn stage_color<'a>(changes: impl Iterator<Item = &'a Change>) -> Option<Color> {
     }
 }
 
-fn draw_commits(f: &mut Frame, app: &App, cursor: Color, area: Rect) {
+fn draw_commits(f: &mut Frame, app: &App, cursor: Color, area: Rect, top: usize) {
     let commits = &app.log.commits;
     if commits.is_empty() {
         f.render_widget(Paragraph::new(Line::styled("  no commits", Style::new().fg(TX2))), area);
         return;
     }
     let height = area.height as usize;
-    let top = window(app.log.sel, commits.len(), height);
     let width = area.width as usize;
     let lines: Vec<Line> = commits[top..]
         .iter()
@@ -238,10 +246,9 @@ fn draw_commits(f: &mut Frame, app: &App, cursor: Color, area: Rect) {
     f.render_widget(Paragraph::new(lines), area);
 }
 
-fn draw_actions(f: &mut Frame, app: &App, cursor: Color, area: Rect) {
+fn draw_actions(f: &mut Frame, app: &App, cursor: Color, area: Rect, top: usize) {
     let runs = &app.ci.runs;
     let height = area.height as usize;
-    let top = window(app.ci_sel, runs.len(), height);
     let width = area.width as usize;
     let lines: Vec<Line> = runs[top..]
         .iter()
@@ -447,7 +454,7 @@ fn branch_header(app: &App) -> Line<'_> {
     Line::from(spans)
 }
 
-fn draw_diff(f: &mut Frame, app: &App, area: Rect) {
+fn draw_diff(f: &mut Frame, app: &App, area: Rect, hits: &mut Hits) {
     let path = app.tree().and_then(|t| t.selected()).map(|r| r.path.as_str()).unwrap_or_default();
     let title = match (app.view, app.log.selected()) {
         (View::Log, Some(commit)) if app.log.open.is_some() => format!("{}  {path}", commit.short),
@@ -456,7 +463,9 @@ fn draw_diff(f: &mut Frame, app: &App, area: Rect) {
     };
     f.render_widget(Paragraph::new(Line::styled(title, Style::new().fg(TX2))), Rect { height: 1, ..area });
     let badge = Line::from(Vec::from(panel_title("0", "diff", (app.focus == Focus::Diff).then_some(true))));
-    f.render_widget(Paragraph::new(badge).alignment(Alignment::Right).style(Style::new().bg(PANEL)), Rect { x: area.x + area.width.saturating_sub(8), width: 8.min(area.width), height: 1, ..area });
+    let spot = Rect { x: area.x + area.width.saturating_sub(8), width: 8.min(area.width), height: 1, ..area };
+    f.render_widget(Paragraph::new(badge).alignment(Alignment::Right).style(Style::new().bg(PANEL)), spot);
+    hits.keys.push((spot, KeyCode::Char('0')));
     let area = Rect { y: area.y + 1, height: area.height.saturating_sub(1), ..area };
     if app.clean() {
         return draw_clean(f, app, area);
@@ -593,8 +602,8 @@ fn code_spans<'a>(
         .collect()
 }
 
-fn search_line(app: &App) -> Line<'static> {
-    let Some(s) = &app.search else { return Line::default() };
+fn search_spans(app: &App) -> Vec<Span<'static>> {
+    let Some(s) = &app.search else { return Vec::new() };
     let mut spans = vec![Span::styled(" /", Style::new().fg(CYAN)), Span::styled(s.term.clone(), Style::new().fg(TX))];
     if s.typing {
         spans.push(Span::styled("▏", Style::new().fg(CYAN)));
@@ -606,10 +615,8 @@ fn search_line(app: &App) -> Line<'static> {
         _ => String::new(),
     };
     spans.push(Span::styled(status, Style::new().fg(TX2)));
-    let keys: &[(&str, &str)] = if s.typing { &[("enter", "keep"), ("esc", "cancel")] } else { &[("n/N", "next match"), ("/", "new search"), ("esc", "clear")] };
     spans.push(Span::raw("  "));
-    spans.extend(hint_spans(keys));
-    Line::from(spans)
+    spans
 }
 
 fn hint_spans(hints: &[(&str, &str)]) -> Vec<Span<'static>> {
@@ -621,18 +628,51 @@ fn hint_spans(hints: &[(&str, &str)]) -> Vec<Span<'static>> {
         .collect()
 }
 
-pub fn draw_popup(f: &mut Frame, popup: &Popup, error: Option<&str>, screen: Rect) {
+fn hint_code(key: &str) -> Option<KeyCode> {
+    match key {
+        "space" => Some(KeyCode::Char(' ')),
+        "enter" => Some(KeyCode::Enter),
+        "esc" => Some(KeyCode::Esc),
+        "tab" => Some(KeyCode::Tab),
+        "n/N" => Some(KeyCode::Char('n')),
+        _ => {
+            let mut chars = key.chars();
+            match (chars.next(), chars.next()) {
+                (Some(c), None) => Some(KeyCode::Char(c)),
+                _ => None,
+            }
+        }
+    }
+}
+
+fn hint_hits(hints: &[(&str, &str)], mut x: u16, bounds: Rect) -> Vec<(Rect, KeyCode)> {
+    let mut hits = Vec::new();
+    for (key, action) in hints {
+        let width = (key.width() + action.width() + 3) as u16;
+        if let Some(code) = hint_code(key)
+            && x + width <= bounds.right()
+        {
+            hits.push((Rect { x, y: bounds.y, width, height: 1 }, code));
+        }
+        x += width;
+    }
+    hits
+}
+
+fn draw_popup(f: &mut Frame, popup: &Popup, error: Option<&str>, screen: Rect, hits: &mut Hits) {
     let width = 64.min(screen.width.saturating_sub(4));
     let inner = width.saturating_sub(4) as usize;
-    let (title, hints): (&str, &[(&str, &str)]) = match popup {
-        Popup::Menu { title, .. } => (title, &[("enter", "select"), ("esc", "cancel")]),
-        Popup::Input { title, .. } => (title, &[("enter", "confirm"), ("esc", "cancel")]),
+    let (title, action) = match popup {
+        Popup::Menu { title, items, sel } => (title, items.get(*sel).map(|i| &i.action)),
+        Popup::Input { title, action, .. } => (title, Some(action)),
     };
-    let mut lines = vec![Line::styled(format!("  {title}"), Style::new().fg(TX2)), Line::raw("")];
+    let mut lines = vec![Line::styled(format!("  {title}"), Style::new().fg(TX).bold()), Line::raw("")];
     let mut cursor = None;
+    let mut rows = Vec::new();
     match popup {
         Popup::Menu { items, sel, .. } => {
             for (i, item) in items.iter().enumerate() {
+                rows.push((lines.len() as u16, KeyCode::Char(item.key)));
                 let line = Line::from(vec![
                     Span::styled(format!("  {}  ", item.key), Style::new().fg(ORANGE)),
                     Span::styled(item.label.clone(), Style::new().fg(TX)),
@@ -648,10 +688,11 @@ pub fn draw_popup(f: &mut Frame, popup: &Popup, error: Option<&str>, screen: Rec
         }
     }
     lines.push(Line::raw(""));
-    lines.push(match error {
-        Some(e) => Line::styled(format!("  {e}"), Style::new().fg(RED)),
-        None => Line::from([vec![Span::raw(" ")], hint_spans(hints)].concat()),
-    });
+    if let Some(e) = error {
+        lines.push(Line::styled(format!("  {e}"), Style::new().fg(RED)));
+    }
+    let buttons = lines.len() as u16;
+    lines.push(Line::raw(""));
     let height = (lines.len() as u16 + 2).min(screen.height);
     let area = Rect {
         x: screen.x + screen.width.saturating_sub(width) / 2,
@@ -663,28 +704,55 @@ pub fn draw_popup(f: &mut Frame, popup: &Popup, error: Option<&str>, screen: Rec
     f.render_widget(Paragraph::new("").style(Style::new().bg(UI_FAINT)), area);
     let body = Rect { y: area.y + 1, height: area.height.saturating_sub(1), ..area };
     f.render_widget(Paragraph::new(lines).style(Style::new().bg(UI_FAINT)), body);
+    let row = |y: u16| Rect { y: body.y + y, height: 1, ..area }.intersection(area);
+    hits.keys.extend(rows.into_iter().map(|(y, code)| (row(y), code)));
+    let verb = action.map_or("ok", Action::verb);
+    let fill = if matches!(action, Some(Action::Discard { .. })) { BUTTON_DANGER } else { BUTTON };
+    let right = area.right().saturating_sub(2);
+    let mut button = |label: String, style: Style, code: KeyCode, y: u16, end: u16| {
+        let width = label.width() as u16;
+        let spot = Rect { x: end.saturating_sub(width), width, ..row(y) };
+        f.render_widget(Paragraph::new(Span::styled(label, style)), spot);
+        hits.keys.push((spot, code));
+        spot.x
+    };
+    let x = button(format!(" {verb} "), Style::new().fg(PAPER).bg(fill).bold(), KeyCode::Enter, buttons, right);
+    button(" cancel ".into(), Style::new().fg(TX2), KeyCode::Esc, buttons, x.saturating_sub(1));
+    button("esc".into(), Style::new().fg(TX3), KeyCode::Esc, 0, right);
+    hits.popup = Some(area);
     if let Some((x, y)) = cursor {
         f.set_cursor_position((body.x + x, body.y + y));
     }
 }
 
-fn draw_hints(f: &mut Frame, app: &App, area: Rect) {
+fn draw_hints(f: &mut Frame, app: &App, area: Rect, hits: &mut Hits) {
     let track = app.branches.iter().find(|b| b.current).map_or(String::new(), |b| track_text(b.track));
     let pushing = if app.pushing.is_some() { format!(" {} pushing", spinner()) } else { String::new() };
     let right = Line::styled(format!(" {}@{}{track}{pushing} ", app.name, app.branch), Style::new().fg(TX2));
-    let left = match (&app.error, &app.job) {
-        (None, None) if app.search.is_some() => search_line(app),
-        (_, Some((job, _))) => Line::styled(format!(" {} {job} ", spinner()), Style::new().fg(TX2)),
-        (Some(e), _) => Line::styled(format!(" {e} "), Style::new().fg(RED)),
-        (None, _) if app.focus == Focus::Diff => Line::from(hint_spans(&diff_keys(app.view))),
-        (None, _) => Line::from(hint_spans(keys(app))),
+    let (mut left, hints) = match (&app.error, &app.job) {
+        (_, Some((job, _))) => (vec![Span::styled(format!(" {} {job} ", spinner()), Style::new().fg(TX2))], Vec::new()),
+        (Some(e), _) => (vec![Span::styled(format!(" {e} "), Style::new().fg(RED))], Vec::new()),
+        _ => (search_spans(app), hints(app)),
     };
+    let skip = spans_width(&left) as u16;
+    left.extend(hint_spans(&hints));
+    let left = Line::from(left);
     let right_width = right.width() as u16;
     let [l, _, r] =
         Layout::horizontal([Constraint::Fill(1), Constraint::Length(2), Constraint::Length(right_width)]).areas(area);
     let l = Rect { x: l.x + 1, width: (left.width() as u16).min(l.width.saturating_sub(1)), ..l };
+    hits.keys.extend(hint_hits(&hints, l.x + skip, l));
     f.render_widget(Paragraph::new(left).style(Style::new().bg(UI_FAINT)), l);
     f.render_widget(Paragraph::new(right).style(Style::new().bg(UI_FAINT)), r);
+}
+
+fn hints(app: &App) -> Vec<(&'static str, &'static str)> {
+    match &app.search {
+        Some(s) if s.typing => vec![("enter", "keep"), ("esc", "cancel")],
+        Some(_) => vec![("n/N", "next match"), ("/", "new search"), ("esc", "clear")],
+        None if app.focus == Focus::Diff => diff_keys(app.view).to_vec(),
+        None => keys(app).to_vec(),
+    }
 }
 
 fn diff_keys(view: View) -> [(&'static str, &'static str); 4] {

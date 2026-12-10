@@ -9,6 +9,16 @@ pub enum Action {
     Reword { id: gix::ObjectId, body: String },
 }
 
+impl Action {
+    pub fn verb(&self) -> &'static str {
+        match self {
+            Action::Discard { .. } => "discard",
+            Action::Commit => "commit",
+            Action::Reword { .. } => "reword",
+        }
+    }
+}
+
 pub struct Item {
     pub key: char,
     pub label: String,
