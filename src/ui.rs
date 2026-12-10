@@ -4,7 +4,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 
-use crate::app::{App, Focus, View, ago};
+use crate::app::{App, Focus, MILK, View, ago};
 use crate::ci::{self, State};
 use crate::diff::LineKind;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -446,7 +446,7 @@ fn draw_diff(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(Paragraph::new(Line::styled(title, Style::new().fg(TX2))), Rect { height: 1, ..area });
     let area = Rect { y: area.y + 1, height: area.height.saturating_sub(1), ..area };
     if app.clean() {
-        return draw_clean(f, area);
+        return draw_clean(f, app, area);
     }
     let num =|n: Option<u32>| n.map_or("    ".to_string(), |n| format!("{n:>4}"));
     let stats = StatWidths::of(&app.diff);
@@ -715,10 +715,24 @@ fn track_text(track: Option<(usize, usize)>) -> String {
     }
 }
 
-fn draw_clean(f: &mut Frame, area: Rect) {
+fn draw_clean(f: &mut Frame, app: &App, area: Rect) {
+    let mut lines = match app.cat.as_ref().and_then(|c| c.milk) {
+        Some(start) => milk_cat(start.elapsed().as_millis()),
+        None => sleepy_cat(millis()),
+    };
+    lines.push(Line::default());
+    lines.push(Line::styled(" all clean", Style::new().fg(TX2)));
+    let width = 16;
+    let height = lines.len() as u16;
+    let x = area.x + area.width.saturating_sub(width) / 2;
+    let y = area.y + area.height.saturating_sub(height) / 2;
+    f.render_widget(Paragraph::new(lines), Rect { x, y, width: width.min(area.width), height: height.min(area.height) });
+}
+
+fn sleepy_cat(now: u128) -> Vec<Line<'static>> {
     const CAT: [&str; 4] = [r"  /\_/\   ", r" ( -.- )  ", r" /  ^  \  ", r"(_/   \_)"];
     const ZS: [(usize, &str); 3] = [(2, "         z"), (1, "           z"), (0, "             Z")];
-    let tick = (millis() / 450) as usize;
+    let tick = (now / 450) as usize;
     let mut lines = vec![Line::default(); 3];
     for (i, &(row, z)) in ZS.iter().enumerate() {
         if i < tick % 5 {
@@ -733,13 +747,26 @@ fn draw_clean(f: &mut Frame, area: Rect) {
         }
         lines.push(Line::from(spans));
     }
-    lines.push(Line::default());
-    lines.push(Line::styled(" all clean", Style::new().fg(TX2)));
-    let width = 16;
-    let height = lines.len() as u16;
-    let x = area.x + area.width.saturating_sub(width) / 2;
-    let y = area.y + area.height.saturating_sub(height) / 2;
-    f.render_widget(Paragraph::new(lines), Rect { x, y, width: width.min(area.width), height: height.min(area.height) });
+    lines
+}
+
+fn milk_cat(elapsed: u128) -> Vec<Line<'static>> {
+    let milk = 3 - (elapsed * 4 / MILK.as_millis()).min(3) as usize;
+    let lapping = milk > 0 && (elapsed / 450) % 3 == 2;
+    let cat = Style::new().fg(TX);
+    let mut lines = vec![Line::default(); 3];
+    lines.push(Line::from(vec![
+        Span::styled(r"  /\_/\   ", cat),
+        Span::styled(if lapping { "lap" } else { "" }, Style::new().fg(CYAN)),
+    ]));
+    lines.push(Line::styled(if lapping { r" ( -w- )" } else { r" ( ^.^ )" }, cat));
+    lines.push(Line::from(vec![
+        Span::styled(r" /  ^  \ .", cat),
+        Span::styled(format!("{:<3}", "~".repeat(milk)), Style::new().fg(TX)),
+        Span::styled(".", cat),
+    ]));
+    lines.push(Line::styled(r"(_/   \_)\___/", cat));
+    lines
 }
 
 fn millis() -> u128 {

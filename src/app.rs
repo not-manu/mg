@@ -93,6 +93,7 @@ pub struct App {
     pub job: Option<(&'static str, std::thread::JoinHandle<anyhow::Result<()>>)>,
     pub quit: bool,
     stale: bool,
+    pub cat: Option<Cat>,
 }
 
 impl App {
@@ -135,6 +136,7 @@ impl App {
             pushing: None,
             quit: false,
             stale: false,
+            cat: None,
         };
         app.refresh();
         Ok(app)
@@ -863,6 +865,18 @@ impl App {
         self.stats_rx.is_some()
     }
 
+    fn tick_cat(&mut self) {
+        if !self.clean() {
+            self.cat = None;
+            return;
+        }
+        let now = std::time::Instant::now();
+        let cat = self.cat.get_or_insert_with(|| Cat::nap(now));
+        if now >= cat.until {
+            *cat = if cat.milk.is_some() { Cat::nap(now) } else { Cat { milk: Some(now), until: now + MILK } };
+        }
+    }
+
     pub fn clean(&self) -> bool {
         self.view == View::Status && self.status.rows.is_empty() && self.search.is_none()
     }
@@ -878,6 +892,7 @@ impl App {
             }
         }
         self.poll_index(false);
+        self.tick_cat();
         if self.ci.poll() {
             if !self.views().contains(&self.view) {
                 self.switch(View::Log);
@@ -976,6 +991,21 @@ impl App {
             KeyCode::Char('p') => self.start_job("pulling", Repo::pull),
             _ => {}
         }
+    }
+}
+
+pub const MILK: std::time::Duration = std::time::Duration::from_secs(12);
+
+pub struct Cat {
+    pub milk: Option<std::time::Instant>,
+    until: std::time::Instant,
+}
+
+impl Cat {
+    fn nap(now: std::time::Instant) -> Cat {
+        use std::hash::{BuildHasher, Hasher};
+        let roll = std::collections::hash_map::RandomState::new().build_hasher().finish();
+        Cat { milk: None, until: now + std::time::Duration::from_secs(5 + roll % 26) }
     }
 }
 
