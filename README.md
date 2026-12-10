@@ -15,7 +15,3 @@ bunx @not-manu/mg@latest
 ```sh
 bun add -g @not-manu/mg
 ```
-
-#### Why
-
-LAZY GIT IS SLOW AS FUCK!!!!!!!!!!!!!!!!!!!!!!!!!!!!1111
