@@ -715,7 +715,6 @@ fn draw_popup(f: &mut Frame, popup: &Popup, error: Option<&str>, screen: Rect, h
     let verb = action.map_or("ok", Action::verb);
     let empty = matches!(popup, Popup::Input { text, .. } if text.trim().is_empty());
     let (fill, off) = match action {
-        Some(Action::Commit) => (BUTTON_GO, BUTTON_GO_OFF),
         Some(Action::Discard { .. } | Action::Drop { .. }) => (BUTTON_DANGER, BUTTON_DANGER),
         _ => (BUTTON, BUTTON_OFF),
     };
