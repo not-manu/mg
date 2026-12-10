@@ -29,6 +29,7 @@ pub enum Lang {
     Bash,
     Css,
     Html,
+    Latex,
 }
 
 impl Lang {
@@ -48,6 +49,7 @@ impl Lang {
             "sh" | "bash" | "zsh" => Lang::Bash,
             "css" | "scss" => Lang::Css,
             "html" => Lang::Html,
+            "tex" | "sty" | "cls" | "ltx" => Lang::Latex,
             _ => return None,
         })
     }
@@ -82,6 +84,7 @@ impl Lang {
             Lang::Bash => (tree_sitter_bash::LANGUAGE.into(), tree_sitter_bash::HIGHLIGHT_QUERY.into(), String::new()),
             Lang::Css => (tree_sitter_css::LANGUAGE.into(), tree_sitter_css::HIGHLIGHTS_QUERY.into(), String::new()),
             Lang::Html => (tree_sitter_html::LANGUAGE.into(), tree_sitter_html::HIGHLIGHTS_QUERY.into(), String::new()),
+            Lang::Latex => (codebook_tree_sitter_latex::LANGUAGE.into(), include_str!("latex.scm").into(), String::new()),
         };
         let mut config = HighlightConfiguration::new(language, "mg", &highlights, "", &locals).ok()?;
         config.configure(&CAPTURES.iter().map(|(name, _)| *name).collect::<Vec<_>>());
@@ -130,6 +133,7 @@ const CAPTURES: &[(&str, Style)] = &[
     ("markup.italic", fg(CYAN).add_modifier(Modifier::ITALIC)),
     ("markup.link", fg(BLUE)),
     ("markup.list", fg(YELLOW)),
+    ("markup.math", fg(PURPLE)),
     ("markup.quote", fg(YELLOW)),
     ("markup.raw", fg(CYAN)),
     ("markup.strong", bold(YELLOW)),
@@ -303,6 +307,7 @@ mod tests {
             ("a.sh", "echo \"hi\"\n"),
             ("a.css", "a { color: red; }\n"),
             ("a.html", "<p class=\"x\">hi</p>\n"),
+            ("a.tex", "\\section{Hi}\n\\begin{document}\n\\emph{a} $x^2$ % c\n\\end{document}\n"),
         ];
         let mut highlighter = Highlighter::new();
         for (path, src) in langs {

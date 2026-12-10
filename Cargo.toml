@@ -8,6 +8,7 @@ homepage = "https://github.com/not-manu/mg"
 
 [dependencies]
 anyhow = "1.0.105"
+codebook-tree-sitter-latex = "0.6.1"
 crossterm = "0.29.0"
 gix = { version = "0.91.0", features = ["status", "blob-diff", "max-performance", "sha1"], default-features = false }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
