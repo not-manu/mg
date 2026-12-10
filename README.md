@@ -2,7 +2,7 @@
 
 A git TUI written in Rust that opens instantly.
 
-![mg](docs/shots/demo-80db6d65.gif)
+![mg](docs/shots/demo-64037182.gif)
 
 #### Install
 

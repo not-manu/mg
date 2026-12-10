@@ -55,9 +55,15 @@ as "Manu" manu@example.com merge -q --no-ff feat/rounded-gauges -m "Merge branch
 as "Manu" manu@example.com merge -q --no-ff docs/widget-gallery -m "Merge branch 'docs/widget-gallery'"
 edit ratatui-widgets/src/chart.rs 's/(\n)/$1\/\/ chart: legend sits above rounded gauges now\n/'
 as "Manu" manu@example.com commit -qam "chart: move legend above gauges"
+g tag -f v0.30.0 HEAD~2 >/dev/null
+g update-ref refs/shots/ci HEAD
+g config user.name Manu
+g config user.email manu@example.com
+rm -rf "$r/.git/mg-ci" "$r/.git/mg-ci-jobs"
 
 [ "${2:-}" = clean ] && exit 0
 
+g mv ratatui-widgets/src/clear.rs ratatui-widgets/src/clear_area.rs
 edit ratatui-widgets/src/paragraph.rs 's/(\n)/$1\/\/ TODO: cache wrapped lines between frames\n/'
 edit ratatui-widgets/src/tabs.rs 's/(\n)/$1\/\/ tabs: highlight follows the active panel\n/'
 g add ratatui-widgets/src/tabs.rs

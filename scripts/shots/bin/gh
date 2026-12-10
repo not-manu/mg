@@ -1,0 +1,68 @@
+#!/bin/sh
+[ "$1" = run ] || exit 1
+now=$(date +%s)
+sha() { git rev-parse "$1"; }
+ago() { echo $((now - $1)); }
+t() {
+  printf '%s' "$1"
+  shift
+  for field in "$@"; do printf '\t%s' "$field"; done
+  printf '\n'
+}
+
+case "$2" in
+list)
+  t 1006 "$(sha shots/ci)" in_progress "" CI push main "$(ago 100)" "$(ago 95)" "$(ago 5)" "chart: move legend above gauges"
+  t 1005 "$(sha shots/ci~1)" completed success "Deploy docs" push main "$(ago 3700)" "$(ago 3690)" "$(ago 3550)" "Merge branch 'docs/widget-gallery'"
+  t 1004 "$(sha shots/ci~1)" completed success CI push main "$(ago 3700)" "$(ago 3695)" "$(ago 3200)" "Merge branch 'docs/widget-gallery'"
+  t 1003 "$(sha v0.30.0)" completed success Release push v0.30.0 "$(ago 14000)" "$(ago 13990)" "$(ago 13420)" "v0.30.0"
+  t 1002 "$(sha shots/ci~2)" completed success CI push main "$(ago 14100)" "$(ago 14090)" "$(ago 13600)" "Merge branch 'feat/rounded-gauges'"
+  t 1001 "$(sha shots/ci~3)" completed failure CI push main "$(ago 25000)" "$(ago 24990)" "$(ago 24700)" "Merge branch 'fix/scrollbar-overflow'"
+  ;;
+view)
+  case "$3" in
+  1006)
+    t J lint completed success "$(ago 95)" "$(ago 61)"
+    t S "Set up job" completed success "$(ago 95)" "$(ago 94)"
+    t S "cargo fmt --check" completed success "$(ago 94)" "$(ago 88)"
+    t S "cargo clippy --all-targets" completed success "$(ago 88)" "$(ago 61)"
+    t J "test (ubuntu-latest)" in_progress "" "$(ago 60)" 0
+    t S "Set up job" completed success "$(ago 60)" "$(ago 58)"
+    t S "cargo build --all-features" completed success "$(ago 58)" "$(ago 21)"
+    t S "cargo test --all-features" in_progress "" "$(ago 21)" 0
+    t J "test (macos-latest)" queued "" 0 0
+    ;;
+  1001)
+    t J lint completed success "$(ago 24990)" "$(ago 24950)"
+    t J "test (ubuntu-latest)" completed failure "$(ago 24948)" "$(ago 24760)"
+    t S "Set up job" completed success "$(ago 24948)" "$(ago 24946)"
+    t S "cargo build --all-features" completed success "$(ago 24946)" "$(ago 24800)"
+    t S "cargo test --all-features" completed failure "$(ago 24800)" "$(ago 24760)"
+    t J "test (macos-latest)" completed cancelled "$(ago 24948)" "$(ago 24759)"
+    ;;
+  1003)
+    t J plan completed success "$(ago 13990)" "$(ago 13975)"
+    t J "build (aarch64-apple-darwin)" completed success "$(ago 13970)" "$(ago 13740)"
+    t J "build (x86_64-unknown-linux-gnu)" completed success "$(ago 13970)" "$(ago 13790)"
+    t J "publish crates.io" completed success "$(ago 13730)" "$(ago 13690)"
+    t J "github release" completed success "$(ago 13688)" "$(ago 13420)"
+    ;;
+  1005)
+    t J "build docs" completed success "$(ago 3690)" "$(ago 3600)"
+    t J deploy completed success "$(ago 3598)" "$(ago 3550)"
+    ;;
+  *)
+    t J lint completed success "$(ago 3695)" "$(ago 3660)"
+    t S "cargo fmt --check" completed success "$(ago 3694)" "$(ago 3688)"
+    t S "cargo clippy --all-targets" completed success "$(ago 3688)" "$(ago 3660)"
+    t J "test (ubuntu-latest)" completed success "$(ago 3658)" "$(ago 3400)"
+    t S "cargo build --all-features" completed success "$(ago 3656)" "$(ago 3520)"
+    t S "cargo test --all-features" completed success "$(ago 3520)" "$(ago 3400)"
+    t J "test (macos-latest)" completed success "$(ago 3658)" "$(ago 3200)"
+    t S "cargo build --all-features" completed success "$(ago 3656)" "$(ago 3380)"
+    t S "cargo test --all-features" completed success "$(ago 3380)" "$(ago 3200)"
+    ;;
+  esac
+  ;;
+*) exit 1 ;;
+esac
