@@ -57,6 +57,7 @@ edit ratatui-widgets/src/chart.rs 's/(\n)/$1\/\/ chart: legend sits above rounde
 as "Manu" manu@example.com commit -qam "chart: move legend above gauges"
 g tag -f v0.30.0 HEAD~2 >/dev/null
 g update-ref refs/shots/ci HEAD
+g update-ref refs/remotes/origin/main HEAD
 g config user.name Manu
 g config user.email manu@example.com
 rm -rf "$r/.git/mg-ci" "$r/.git/mg-ci-jobs"
