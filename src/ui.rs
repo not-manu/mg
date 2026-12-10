@@ -50,11 +50,13 @@ fn draw_panel(f: &mut Frame, app: &App, view: View, area: Rect) {
         },
         View::Actions => ("4", "actions", app.ci_sel, app.ci.runs.len()),
     };
-    let mut title = vec![
-        Span::raw("  "),
-        Span::styled(format!("{n} "), if active { Style::new().fg(BLUE_DARK).bold() } else { Style::new().fg(TX3) }),
-        Span::styled(format!("{name} "), if active { Style::new().fg(BLUE).bold() } else { Style::new().fg(TX2) }),
-    ];
+    let focus = match (active, &app.focus) {
+        (true, Focus::List) => Some(true),
+        (true, Focus::Diff) => Some(false),
+        _ => None,
+    };
+    let mut title = vec![Span::raw("  ")];
+    title.extend(panel_title(n, name, focus));
     if len > 0 {
         title.push(Span::styled(format!("  {} of {len}", sel + 1), Style::new().fg(TX3)));
     }
@@ -78,6 +80,15 @@ fn draw_panel(f: &mut Frame, app: &App, view: View, area: Rect) {
         },
         View::Actions => draw_actions(f, app, cursor, list),
     }
+}
+
+fn panel_title(n: &str, name: &str, focus: Option<bool>) -> [Span<'static>; 2] {
+    let (num, label) = match focus {
+        Some(true) => (Style::new().fg(BLUE_DARK).bold(), Style::new().fg(BLUE).bold()),
+        Some(false) => (Style::new().fg(TX3), Style::new().fg(TX)),
+        None => (Style::new().fg(TX3), Style::new().fg(TX2)),
+    };
+    [Span::styled(format!("{n} "), num), Span::styled(format!("{name} "), label)]
 }
 
 fn draw_branches(f: &mut Frame, app: &App, cursor: Color, area: Rect) {
@@ -444,6 +455,8 @@ fn draw_diff(f: &mut Frame, app: &App, area: Rect) {
         _ => path.to_string(),
     };
     f.render_widget(Paragraph::new(Line::styled(title, Style::new().fg(TX2))), Rect { height: 1, ..area });
+    let badge = Line::from(Vec::from(panel_title("0", "diff", (app.focus == Focus::Diff).then_some(true))));
+    f.render_widget(Paragraph::new(badge).alignment(Alignment::Right).style(Style::new().bg(PANEL)), Rect { x: area.x + area.width.saturating_sub(8), width: 8.min(area.width), height: 1, ..area });
     let area = Rect { y: area.y + 1, height: area.height.saturating_sub(1), ..area };
     if app.clean() {
         return draw_clean(f, app, area);
