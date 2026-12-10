@@ -4,6 +4,12 @@ A git TUI written in Rust that opens instantly.
 
 ![mg](docs/shots/demo-64037182.gif)
 
+### Try it out (without installing)
+
+```sh
+bunx @not-manu/mg@latest
+```
+
 #### Install
 
 ```sh
